@@ -22,6 +22,11 @@
 | A-18 | Catalog | Catalog shows net prices (excl. VAT); VAT appears at review; lookup returns vatRateBps | VAT depends on delivery country, known after identification | 6.2, 7.1 |
 | A-19 | Coupons | Lookup reasons: expired · invalid · reserved (pending order, may return on expiry) · already_used (paid/refunded) | Customer understands why a coupon is unavailable | 7.1 |
 | A-20 | Identity | No auth: anyone who knows an email can look up that customer (production gap #1); email kept out of URLs and logs | Auth out of scope | 6 |
+| A-21 | Payment | Deadline judged by the DB clock in the payment's own conditional UPDATE (`expires_at > now()`, transaction start); a pending order past it is shown as expired (`effectivePaymentStatus`) before the sweeper runs; `paid_at < expires_at` always | One clock for all instances; sweeper lag invisible to the customer | 7.2 |
+| A-22 | Payment | `Idempotency-Key` required on payments; one key = one attempt (success or failure); a replay returns the original attempt + the current order (200), never a 409; same key with a different outcome/reason → 422; rejected requests (400/409/503) store nothing | Safe network retries; a retried click needs a new key | 7.2, 5 |
+| A-23 | Payment | A simulated failure is a recorded result (201 + attempt `failed`), not an error; reasons from a fixed list (default `card_declined`); a failure is only recorded while the order is pending and in time | Attempt history stays truthful | 7.2 |
+| A-24 | Payment | 409 codes when a payment can't apply: `paid` → `ORDER_ALREADY_PAID`; `expired` or pending past deadline → `ORDER_EXPIRED`; `refund_pending`/`refunded` → `INVALID_ORDER_STATE`; body carries the current order | UI can explain and refresh | 7.2 |
+| A-25 | Payment | Anyone with the order id can view or pay the order (no auth; ids are random UUIDs) | Auth out of scope | 6 |
 
 ## Open questions I would ask the PM
 1. Coupons: single-use? returned on expiry/refund?

@@ -10,3 +10,7 @@ export class AppError extends Error {
     this.name = 'AppError';
   }
 }
+
+/** A lock wait ran out (another transaction holds the row): nothing was written, safe to retry. */
+export const serviceBusy = () =>
+  new AppError('SERVICE_BUSY', 503, 'We are busy processing other requests for this order, please try again');

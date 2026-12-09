@@ -7,6 +7,7 @@ import { AppError } from './lib/errors';
 import { customersRouter } from './routes/customers';
 import { ordersRouter } from './routes/orders';
 import { productsRouter } from './routes/products';
+import { SimulatedGateway, type PaymentGateway } from './services/paymentGateway';
 
 export interface AppDeps {
   db: Db;
@@ -15,10 +16,18 @@ export interface AppDeps {
   paymentTtlSeconds?: number;
   /** Max lock wait in order creation before 503 SERVICE_BUSY (default 5000 ms; lowered in tests). */
   lockTimeoutMs?: number;
+  /** Payment provider; the simulation by default (brief §7.2). */
+  paymentGateway?: PaymentGateway;
 }
 
 /** Builds the Express app without listening — used by api.ts and by supertest in tests. */
-export function createApp({ db, logger, paymentTtlSeconds = 600, lockTimeoutMs }: AppDeps) {
+export function createApp({
+  db,
+  logger,
+  paymentTtlSeconds = 600,
+  lockTimeoutMs,
+  paymentGateway = new SimulatedGateway(),
+}: AppDeps) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '100kb' }));
@@ -43,7 +52,7 @@ export function createApp({ db, logger, paymentTtlSeconds = 600, lockTimeoutMs }
 
   api.use('/products', productsRouter({ db }));
   api.use('/customers', customersRouter({ db }));
-  api.use('/orders', ordersRouter({ db, logger, paymentTtlSeconds, lockTimeoutMs }));
+  api.use('/orders', ordersRouter({ db, logger, paymentTtlSeconds, lockTimeoutMs, paymentGateway }));
   // Further feature routers are mounted here per ticket, e.g. api.use('/orders', ordersRouter(deps))
 
   app.use('/api', api);

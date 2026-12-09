@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Category, Currency, DeliveryCountry, Minor } from './domain';
 import { customerLookupSchema } from './customers';
+import type { PaymentAttemptDto } from './payments';
 
 /** Sanity limits (A-16). */
 export const MAX_ORDER_LINES = 50;
@@ -67,6 +68,36 @@ export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 export const ORDER_STATUSES = ['awaiting_payment', 'confirmed', 'cancelled', 'refunded'] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
+/** What the customer can do with an order right now; the UI renders buttons from this list only. */
+export type OrderAction = 'pay' | 'refund';
+
+/**
+ * Status as the customer should see it: a pending order past its deadline is already expired, even if the
+ * sweeper hasn't materialised that yet (payment is rejected by the same `expires_at > now()` guard).
+ * `lapsed` = `expires_at <= now()` evaluated by the database clock.
+ */
+export function effectiveStatus(
+  paymentStatus: PaymentStatus,
+  orderStatus: OrderStatus,
+  lapsed: boolean,
+): { paymentStatus: PaymentStatus; orderStatus: OrderStatus } {
+  return paymentStatus === 'pending' && lapsed
+    ? { paymentStatus: 'expired', orderStatus: 'cancelled' }
+    : { paymentStatus, orderStatus };
+}
+
+/** Actions allowed by the state machine for an (effective) payment status. */
+export function availableActions(effectivePaymentStatus: PaymentStatus): OrderAction[] {
+  switch (effectivePaymentStatus) {
+    case 'pending':
+      return ['pay'];
+    case 'paid':
+      return ['refund'];
+    default:
+      return [];
+  }
+}
+
 export interface OrderLineDto {
   productId: string;
   productName: string;
@@ -124,4 +155,12 @@ export interface OrderDto {
   createdAt: string;
   /** ISO 8601, DB clock: createdAt + PAYMENT_TTL_SECONDS */
   expiresAt: string;
+  /** ISO 8601, DB clock; null until paid */
+  paidAt: string | null;
+  /** Stored status with the deadline applied (see effectiveStatus): what the UI shows. */
+  effectivePaymentStatus: PaymentStatus;
+  effectiveOrderStatus: OrderStatus;
+  availableActions: OrderAction[];
+  /** Oldest first. */
+  paymentAttempts: PaymentAttemptDto[];
 }

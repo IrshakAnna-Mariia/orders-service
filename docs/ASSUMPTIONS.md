@@ -1,0 +1,27 @@
+# Business assumptions (draft v0 — finalise in T-004)
+
+| ID | Area | Assumption | Why | Brief § |
+|---|---|---|---|---|
+| A-01 | Identity | Customer identified by email (trimmed, case-insensitive); no auth | Auth out of scope | 6, 7.1 |
+| A-02 | Currency | Order currency = `customer.orderCurrency`; products without a price in it can't be ordered | Data model | 6.1, 6.2 |
+| A-03 | VAT | Rate by delivery country: GB 20%, IE 23%; snapshot on order | "standard rate in delivery country" | 7.1 |
+| A-04 | Pricing | Discount before VAT; per-line half-up rounding; totals = sum of lines | VAT on actual consideration; reconcilable | 7.1 |
+| A-05 | Coupons | Eligible = owned by customer, not expired, not used, matches ≥1 line category (null = all); one per order | "eligible" undefined | 6.1, 7.1 |
+| A-06 | Coupons | Single-use; reserved at order creation; released on expiry; not returned on refund | Personal coupons | 7.1 |
+| A-07 | Stock | Reserved at creation (atomic), released on expiry; overselling products may go negative | Avoid oversell in 10-min window | 6.2 |
+| A-08 | Stock | No restock on refund | Return logistics out of scope | 7.4 |
+| A-09 | Payment | Failed attempt keeps order `pending`; retries allowed until expiry | Expiry rule needs pending | 7.2 |
+| A-10 | Expiry | Deadline = created_at + 10 min (DB clock); payment after deadline rejected even before sweeper runs | Consistency across instances | 7.2 |
+| A-11 | Counters | paid → completedOrdersCount++, expired → abandonedOrdersCount++; refund changes neither | Fields imply these rules | 6.1 |
+| A-12 | Email | At-least-once confirmation via outbox; 5 retries with backoff, then dead | Must not lose notifications | 7.3 |
+| A-13 | Refund | Full amount incl. VAT; async; auto-approved; no time limit | Self-service, simulated | 7.4 |
+| A-14 | Orders list | Shows current customer's orders only | No admin role in scope | 7.5 |
+| A-15 | Delivery country | Taken from customer, snapshotted on order | No address management | 6.1 |
+| A-16 | Limits | qty 1–99 per line, ≤ 50 lines; duplicate products merged | Sanity limits | — |
+
+## Open questions I would ask the PM
+1. Coupons: single-use? returned on expiry/refund?
+2. Stock: reserve on order or decrement on payment?
+3. Refund window and restocking policy?
+4. Should catalog prices be shown incl. VAT (UK B2C convention)?
+5. Should expired/refunded orders trigger customer emails?

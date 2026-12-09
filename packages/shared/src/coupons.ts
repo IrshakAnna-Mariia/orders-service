@@ -1,5 +1,5 @@
-import type { Category } from "./index";
-import { BPS_100, type PriceCoupon } from "./pricing";
+import type { Category } from './domain';
+import { BPS_100, type PriceCoupon } from './pricing';
 
 /**
  * Coupon eligibility — pure function (ASSUMPTIONS A-05/A-06, skill money-and-pricing).
@@ -21,15 +21,10 @@ export interface CustomerCoupon {
 }
 
 export type CouponRejection =
-  | "COUPON_NOT_FOUND"
-  | "COUPON_EXPIRED"
-  | "COUPON_INVALID"
-  | "COUPON_ALREADY_USED"
-  | "COUPON_NOT_APPLICABLE";
+  'COUPON_NOT_FOUND' | 'COUPON_EXPIRED' | 'COUPON_INVALID' | 'COUPON_ALREADY_USED' | 'COUPON_NOT_APPLICABLE';
 
 export type CouponEligibility =
-  | { ok: true; couponId: string; code: string; pricing: PriceCoupon }
-  | { ok: false; reason: CouponRejection };
+  { ok: true; couponId: string; code: string; pricing: PriceCoupon } | { ok: false; reason: CouponRejection };
 
 export interface CouponEligibilityInput {
   /** As typed by the customer. */
@@ -51,7 +46,7 @@ export function percentToBps(pct: number): number | null {
   if (!Number.isFinite(pct)) return null;
   const match = PERCENT.exec(String(pct));
   if (!match) return null;
-  const bps = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+  const bps = Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
   return Number.isSafeInteger(bps) ? bps : null;
 }
 
@@ -67,22 +62,18 @@ export function checkCouponEligibility({
   lineCategories,
 }: CouponEligibilityInput): CouponEligibility {
   const wanted = normalise(code);
-  const coupon = wanted
-    ? coupons.find((c) => normalise(c.code) === wanted)
-    : undefined;
-  if (!coupon) return { ok: false, reason: "COUPON_NOT_FOUND" };
-  if (coupon.expired) return { ok: false, reason: "COUPON_EXPIRED" };
+  const coupon = wanted ? coupons.find((c) => normalise(c.code) === wanted) : undefined;
+  if (!coupon) return { ok: false, reason: 'COUPON_NOT_FOUND' };
+  if (coupon.expired) return { ok: false, reason: 'COUPON_EXPIRED' };
 
   const discountBps = percentToBps(coupon.discountPercentage);
   if (discountBps === null || discountBps < 1 || discountBps > BPS_100)
-    return { ok: false, reason: "COUPON_INVALID" };
+    return { ok: false, reason: 'COUPON_INVALID' };
 
-  if (coupon.inUse) return { ok: false, reason: "COUPON_ALREADY_USED" };
+  if (coupon.inUse) return { ok: false, reason: 'COUPON_ALREADY_USED' };
 
-  const applies = lineCategories.some(
-    (category) => coupon.category === null || category === coupon.category,
-  );
-  if (!applies) return { ok: false, reason: "COUPON_NOT_APPLICABLE" };
+  const applies = lineCategories.some((category) => coupon.category === null || category === coupon.category);
+  if (!applies) return { ok: false, reason: 'COUPON_NOT_APPLICABLE' };
 
   return {
     ok: true,

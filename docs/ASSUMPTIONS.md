@@ -18,6 +18,10 @@
 | A-14 | Orders list | Shows current customer's orders only | No admin role in scope | 7.5 |
 | A-15 | Delivery country | Taken from customer, snapshotted on order | No address management | 6.1 |
 | A-16 | Limits | qty 1–99 per line, ≤ 50 lines; duplicate products merged | Sanity limits | — |
+| A-17 | Catalog | Low stock = 1–5 units (non-backorderable) → "only N left"; exact stock never shown otherwise | Avoids exposing stock; still helps the customer | 7.1 |
+| A-18 | Catalog | Catalog shows net prices (excl. VAT); VAT appears at review; lookup returns vatRateBps | VAT depends on delivery country, known after identification | 6.2, 7.1 |
+| A-19 | Coupons | Lookup reasons: expired · invalid · reserved (pending order, may return on expiry) · already_used (paid/refunded) | Customer understands why a coupon is unavailable | 7.1 |
+| A-20 | Identity | No auth: anyone who knows an email can look up that customer (production gap #1); email kept out of URLs and logs | Auth out of scope | 6 |
 
 ## Open questions I would ask the PM
 1. Coupons: single-use? returned on expiry/refund?

@@ -63,7 +63,8 @@ async function dbState(orderId: string, customerId: string) {
             (SELECT completed_orders_count FROM customers WHERE id = $2) AS completed,
             (SELECT count(*)::int FROM payment_attempts WHERE order_id = $1) AS attempts,
             (SELECT count(*)::int FROM payment_attempts WHERE order_id = $1 AND outcome = 'succeeded') AS successes,
-            (SELECT count(*)::int FROM outbox_events WHERE order_id = $1 AND type = 'order.paid') AS paid_events
+            (SELECT count(*)::int FROM outbox_events WHERE order_id = $1 AND type = 'order.paid') AS paid_events,
+            (SELECT count(*)::int FROM outbox_events WHERE order_id = $1) AS outbox_total
      FROM orders o WHERE o.id = $1`,
     [orderId, customerId],
   );
@@ -76,7 +77,17 @@ async function dbState(orderId: string, customerId: string) {
     attempts: number;
     successes: number;
     paid_events: number;
+    outbox_total: number;
   };
+}
+
+/** Attempt outcomes as stored, oldest first (attempts of one order are sequential in the tests using this). */
+async function storedOutcomes(orderId: string) {
+  const { rows } = await db.query<{ outcome: string }>(
+    `SELECT outcome FROM payment_attempts WHERE order_id = $1 ORDER BY created_at, id`,
+    [orderId],
+  );
+  return rows.map((r) => r.outcome);
 }
 
 describe('POST /api/orders/:id/payments — success', () => {
@@ -169,6 +180,7 @@ describe('POST /api/orders/:id/payments — failure and retry', () => {
       completed: 0,
       attempts: 1,
       paid_events: 0,
+      outbox_total: 0,
     });
 
     const defaulted = await pay(order.id, { outcome: 'failure' });
@@ -185,7 +197,10 @@ describe('POST /api/orders/:id/payments — failure and retry', () => {
       payment_status: 'paid',
       completed: 1,
       attempts: 3,
+      successes: 1,
+      outbox_total: 1, // only the success wrote an event
     });
+    expect(await storedOutcomes(order.id)).toEqual(['failed', 'failed', 'succeeded']);
   });
 
   it('a failure on a paid order is rejected, not recorded after the payment', async () => {
@@ -214,10 +229,14 @@ describe('POST /api/orders/:id/payments — rejected (409, nothing written)', ()
       });
     }
     expect(await dbState(order.id, customer.id)).toMatchObject({
-      payment_status: 'pending',
+      payment_status: 'pending', // still stored as pending: only the sweeper may change it
+      order_status: 'awaiting_payment',
+      paid_at: null,
       completed: 0,
       attempts: 0,
+      successes: 0,
       paid_events: 0,
+      outbox_total: 0,
     });
   });
 
@@ -293,15 +312,14 @@ describe('POST /api/orders/:id/payments — idempotency', () => {
     const { customer, order } = await pendingOrder();
     const key = randomUUID();
     const first = await pay(order.id, { outcome: 'success' }, key);
+    const afterFirst = await dbState(order.id, customer.id);
     const replay = await pay(order.id, { outcome: 'success' }, key);
     expect(first.status).toBe(201);
     expect(replay.status).toBe(200);
     expect(replay.body).toEqual(first.body);
-    expect(await dbState(order.id, customer.id)).toMatchObject({
-      completed: 1,
-      attempts: 1,
-      paid_events: 1,
-    });
+    // Nothing written by the replay: the whole state equals the one right after the first call.
+    expect(await dbState(order.id, customer.id)).toEqual(afterFirst);
+    expect(afterFirst).toMatchObject({ completed: 1, attempts: 1, successes: 1, outbox_total: 1 });
   });
 
   it('a replayed failure returns the stored failure (one key = one attempt)', async () => {
@@ -364,12 +382,12 @@ describe('POST /api/orders/:id/payments — idempotency', () => {
 });
 
 describe('POST /api/orders/:id/payments — concurrency', () => {
-  it('5 parallel payments with different keys → exactly one success; one order.paid; counter +1', async () => {
+  it('6 parallel payments with different keys → exactly one success; one order.paid; counter +1', async () => {
     const { customer, order } = await pendingOrder();
-    const results = await Promise.all(Array.from({ length: 5 }, () => pay(order.id)));
+    const results = await Promise.all(Array.from({ length: 6 }, () => pay(order.id)));
 
     const statuses = results.map((r) => r.status).sort();
-    expect(statuses).toEqual([201, 409, 409, 409, 409]);
+    expect(statuses).toEqual([201, 409, 409, 409, 409, 409]);
     for (const r of results.filter((r) => r.status === 409)) {
       expect(r.body.error.code).toBe('ORDER_ALREADY_PAID');
     }
@@ -379,6 +397,7 @@ describe('POST /api/orders/:id/payments — concurrency', () => {
       attempts: 1,
       successes: 1,
       paid_events: 1,
+      outbox_total: 1, // the losers wrote nothing, of any type
     });
   });
 

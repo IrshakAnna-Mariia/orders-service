@@ -1,0 +1,11 @@
+[
+  { "id": "prd_sofa", "name": "Oslo 3-Seater Sofa", "shortDescription": "Linen-blend sofa with oak legs.", "inStock": 8, "allowSellingWhenOutOfStock": false, "category": "furniture", "priceList": { "gbpMinor": 74900, "eurMinor": 86900 } },
+  { "id": "prd_desk", "name": "Standing Desk Pro", "shortDescription": "Electric height-adjustable desk, 140x70 cm.", "inStock": 3, "allowSellingWhenOutOfStock": false, "category": "furniture", "priceList": { "gbpMinor": 42999, "eurMinor": 49999 } },
+  { "id": "prd_chair", "name": "Ergo Office Chair", "shortDescription": "Mesh back, lumbar support.", "inStock": 0, "allowSellingWhenOutOfStock": true, "category": "furniture", "priceList": { "gbpMinor": 18950, "eurMinor": 21900 } },
+  { "id": "prd_lamp", "name": "Arc Floor Lamp", "shortDescription": "Brushed steel arc lamp. Last one!", "inStock": 1, "allowSellingWhenOutOfStock": false, "category": "furniture", "priceList": { "gbpMinor": 8999, "eurMinor": 10499 } },
+  { "id": "prd_tv", "name": "55\" 4K Smart TV", "shortDescription": "HDR10, 120 Hz panel.", "inStock": 15, "allowSellingWhenOutOfStock": false, "category": "electronics", "priceList": { "gbpMinor": 54900, "eurMinor": 62900 } },
+  { "id": "prd_headphones", "name": "Noise-Cancelling Headphones", "shortDescription": "40h battery, USB-C.", "inStock": 25, "allowSellingWhenOutOfStock": false, "category": "electronics", "priceList": { "gbpMinor": 19999, "eurMinor": 22999 } },
+  { "id": "prd_speaker", "name": "Bluetooth Speaker", "shortDescription": "Waterproof, sold out.", "inStock": 0, "allowSellingWhenOutOfStock": false, "category": "electronics", "priceList": { "gbpMinor": 5999, "eurMinor": 6999 } },
+  { "id": "prd_kettle", "name": "Smart Kettle (UK plug)", "shortDescription": "Only sold in GBP.", "inStock": 10, "allowSellingWhenOutOfStock": false, "category": "electronics", "priceList": { "gbpMinor": 7999 } },
+  { "id": "prd_giftcard_box", "name": "Gift Box", "shortDescription": "Uncategorised item.", "inStock": 100, "allowSellingWhenOutOfStock": false, "category": null, "priceList": { "gbpMinor": 1005, "eurMinor": 1199 } }
+]

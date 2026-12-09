@@ -8,9 +8,12 @@ const logger = createLogger(config.LOG_LEVEL, 'api');
 const db = createPool(config.DATABASE_URL);
 
 // Stateless HTTP process: no timers or in-memory state, so it can run as N instances behind a load balancer.
-const server = createApp({ db, logger }).listen(config.API_PORT, () => {
-  logger.info(`API listening on http://localhost:${config.API_PORT}`);
-});
+const server = createApp({ db, logger, paymentTtlSeconds: config.PAYMENT_TTL_SECONDS }).listen(
+  config.API_PORT,
+  () => {
+    logger.info(`API listening on http://localhost:${config.API_PORT}`);
+  },
+);
 
 const shutdown = (signal: string) => {
   logger.info({ signal }, 'shutting down API');

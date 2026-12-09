@@ -94,8 +94,11 @@ describe('orders constraints', () => {
 
   it('rejects a repeated idempotency key for the same customer only', async () => {
     const key = randomUUID();
-    await insertOrder({ idempotency_key: key });
-    await expectConstraint(insertOrder({ idempotency_key: key }), 'orders_idempotency_uq');
+    await insertOrder({ idempotency_key: key, idempotency_request_hash: 'h' });
+    await expectConstraint(
+      insertOrder({ idempotency_key: key, idempotency_request_hash: 'h' }),
+      'orders_idempotency_uq',
+    );
     await expect(
       insertOrder({
         customer_id: 'cus_002',
@@ -106,6 +109,7 @@ describe('orders constraints', () => {
         vat_minor: 230,
         total_minor: 1230,
         idempotency_key: key,
+        idempotency_request_hash: 'h',
       }),
     ).resolves.toBeTruthy();
   });

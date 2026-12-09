@@ -5,15 +5,18 @@ import type { Db } from './db/pool';
 import type { Logger } from './lib/logger';
 import { AppError } from './lib/errors';
 import { customersRouter } from './routes/customers';
+import { ordersRouter } from './routes/orders';
 import { productsRouter } from './routes/products';
 
 export interface AppDeps {
   db: Db;
   logger: Logger;
+  /** Payment deadline after order creation (config PAYMENT_TTL_SECONDS). */
+  paymentTtlSeconds?: number;
 }
 
 /** Builds the Express app without listening — used by api.ts and by supertest in tests. */
-export function createApp({ db, logger }: AppDeps) {
+export function createApp({ db, logger, paymentTtlSeconds = 600 }: AppDeps) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '100kb' }));
@@ -38,6 +41,7 @@ export function createApp({ db, logger }: AppDeps) {
 
   api.use('/products', productsRouter({ db }));
   api.use('/customers', customersRouter({ db }));
+  api.use('/orders', ordersRouter({ db, logger, paymentTtlSeconds }));
   // Further feature routers are mounted here per ticket, e.g. api.use('/orders', ordersRouter(deps))
 
   app.use('/api', api);

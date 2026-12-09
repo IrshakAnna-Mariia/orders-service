@@ -14,3 +14,4 @@ export * from './pricing';
 export * from './coupons';
 export * from './products';
 export * from './customers';
+export * from './orders';

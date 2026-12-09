@@ -4,3 +4,4 @@ dist
 *.log
 coverage
 .DS_Store
+docs/brief.pdf

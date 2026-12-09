@@ -269,11 +269,16 @@ describe('percentToBps (no float maths: reads the decimal digits)', () => {
     [100, 10000],
     [0, 0],
     [100.5, 10050], // conversion only; the range check happens in checkCouponEligibility
+    [100.01, 10001], // just over 100%: converted exactly; rejected later as invalid
+    [-0, 0], // String(-0) is '0'
   ])('%d%% → %i bps', (pct, bps) => {
     expect(percentToBps(pct)).toBe(bps);
   });
 
-  it.each([12.555, 1e-7, 1e21, -5, Number.NaN, Number.POSITIVE_INFINITY])('%d → null', (pct) => {
-    expect(percentToBps(pct)).toBeNull();
-  });
+  it.each([12.555, 1e-7, 1e21, -5, Number.NaN, Number.POSITIVE_INFINITY, 0.1 + 0.2, 1e20])(
+    '%d → null',
+    (pct) => {
+      expect(percentToBps(pct)).toBeNull();
+    },
+  );
 });

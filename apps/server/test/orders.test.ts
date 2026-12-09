@@ -51,6 +51,26 @@ async function standardCart() {
   return { customer, gift, sofa, coupon, body };
 }
 
+/** Row counts straight from the DB (not via the API) for the "nothing written / exactly one" assertions. */
+async function itemRowsFor(productId: string): Promise<number> {
+  const { rows } = await db.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM order_items WHERE product_id = $1`,
+    [productId],
+  );
+  return rows[0]!.n;
+}
+async function orderRowsFor(customerId: string): Promise<number> {
+  const { rows } = await db.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM orders WHERE customer_id = $1`,
+    [customerId],
+  );
+  return rows[0]!.n;
+}
+async function orderItemCount(): Promise<number> {
+  const { rows } = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM order_items`);
+  return rows[0]!.n;
+}
+
 const STANDARD_TOTALS = {
   subtotalMinor: 75905,
   discountMinor: 7591,
@@ -208,6 +228,15 @@ describe('POST /api/orders — create', () => {
     expect(await stockOf(db, gift)).toBe(4);
     expect(await stockOf(db, sofa)).toBe(7);
 
+    // DB-level facts: one order row holding the coupon, one item row per line.
+    const { rows } = await db.query<{ coupon_id: string }>(`SELECT coupon_id FROM orders WHERE id = $1`, [
+      order.id,
+    ]);
+    expect(rows).toEqual([{ coupon_id: coupon.id }]);
+    expect(await orderRowsFor(customer.id)).toBe(1);
+    expect(await itemRowsFor(gift)).toBe(1);
+    expect(await itemRowsFor(sofa)).toBe(1);
+
     const lookup = (await api.post('/api/customers/lookup').send({ email: customer.email }))
       .body as CustomerDto;
     expect(lookup.coupons.find((c) => c.code === coupon.code)).toMatchObject({
@@ -295,30 +324,39 @@ describe('POST /api/orders — create', () => {
       items: [{ productId: chair, quantity: 2 }],
     });
     expect(res.status).toBe(201);
-    expect(await stockOf(db, chair)).toBe(-2);
+    expect(await stockOf(db, chair)).toBe(-2); // 0 - 2
+    expect(await itemRowsFor(chair)).toBe(1);
   });
 
   it('404 for an unknown email, nothing written', async () => {
     const product = await createProduct(db, { inStock: 3 });
-    const before = await orderCount(db);
+    const ordersBefore = await orderCount(db); // test files run sequentially, so global counts are stable
+    const itemsBefore = await orderItemCount();
     const res = await place({
       email: `nobody-${randomUUID()}@example.com`,
       items: [{ productId: product, quantity: 1 }],
     });
     expect(res.status).toBe(404);
-    expect(await orderCount(db)).toBe(before);
+    expect(res.body.error.code).toBe('CUSTOMER_NOT_FOUND');
+    expect(await orderCount(db)).toBe(ordersBefore);
+    expect(await orderItemCount()).toBe(itemsBefore);
+    expect(await itemRowsFor(product)).toBe(0);
     expect(await stockOf(db, product)).toBe(3);
   });
 
   it('409 INSUFFICIENT_STOCK rejects the whole order; nothing is reserved', async () => {
+    // Three lines, only the middle one is short. The lines before AND after it in id order are processed
+    // around the failing one, so a partial commit would show up as a changed stock level.
     const customer = await createCustomer(db);
     const plenty = await createProduct(db, { inStock: 10 });
     const scarce = await createProduct(db, { inStock: 1 });
+    const other = await createProduct(db, { inStock: 7 });
     const res = await place({
       email: customer.email,
       items: [
-        { productId: plenty, quantity: 1 },
+        { productId: plenty, quantity: 3 },
         { productId: scarce, quantity: 2 },
+        { productId: other, quantity: 1 },
       ],
     });
     expect(res.status).toBe(409);
@@ -328,7 +366,9 @@ describe('POST /api/orders — create', () => {
     });
     expect(await stockOf(db, plenty)).toBe(10);
     expect(await stockOf(db, scarce)).toBe(1);
-    expect(await orderCount(db, customer.id)).toBe(0);
+    expect(await stockOf(db, other)).toBe(7);
+    expect(await orderRowsFor(customer.id)).toBe(0);
+    for (const id of [plenty, scarce, other]) expect(await itemRowsFor(id)).toBe(0);
   });
 
   it('409 PRICE_CHANGED with the current quote when expectedTotalMinor differs; nothing written', async () => {
@@ -374,17 +414,28 @@ describe('POST /api/orders — create', () => {
 describe('POST /api/orders — concurrency', () => {
   const statuses = (results: { status: number }[]) => results.map((r) => r.status).sort();
 
-  it('last item: 5 parallel orders → exactly one 201, four 409; stock never below 0', async () => {
+  it('last item: 8 parallel orders → exactly one 201, seven 409; stock exactly 0, one order row', async () => {
     const lamp = await createProduct(db, { inStock: 1 });
-    const customers = await Promise.all(Array.from({ length: 5 }, () => createCustomer(db)));
+    const customers = await Promise.all(Array.from({ length: 8 }, () => createCustomer(db)));
     const results = await Promise.all(
       customers.map((c) => place({ email: c.email, items: [{ productId: lamp, quantity: 1 }] })),
     );
-    expect(statuses(results)).toEqual([201, 409, 409, 409, 409]);
-    expect(await stockOf(db, lamp)).toBe(0);
+    expect(statuses(results)).toEqual([201, 409, 409, 409, 409, 409, 409, 409]);
+    expect(
+      results.filter((r) => r.status === 409).every((r) => r.body.error.code === 'INSUFFICIENT_STOCK'),
+    ).toBe(true);
+    expect(await stockOf(db, lamp)).toBe(0); // never negative: 1 - 1
+    expect(await itemRowsFor(lamp)).toBe(1);
+    const { rows } = await db.query<{ n: number }>(
+      `SELECT count(DISTINCT order_id)::int AS n FROM order_items WHERE product_id = $1`,
+      [lamp],
+    );
+    expect(rows[0]!.n).toBe(1);
+    const winner = results.find((r) => r.status === 201)!.body as OrderDto;
+    expect(winner.lines.map((l) => [l.productId, l.quantity])).toEqual([[lamp, 1]]);
   });
 
-  it('same coupon: 5 parallel orders → exactly one 201, four 422 COUPON_ALREADY_USED', async () => {
+  it('same coupon: 5 parallel orders → exactly one 201, four 422 COUPON_ALREADY_USED, one order holds it', async () => {
     const customer = await createCustomer(db);
     const product = await createProduct(db, { inStock: 100 });
     const coupon = await createCoupon(db, customer.id);
@@ -400,6 +451,12 @@ describe('POST /api/orders — concurrency', () => {
       results.filter((r) => r.status === 422).every((r) => r.body.error.code === 'COUPON_ALREADY_USED'),
     ).toBe(true);
     expect(await stockOf(db, product)).toBe(99); // the losers' stock reservations were rolled back
+    const { rows } = await db.query<{ id: string }>(`SELECT id FROM orders WHERE coupon_id = $1`, [
+      coupon.id,
+    ]);
+    expect(rows).toEqual([{ id: results.find((r) => r.status === 201)!.body.id }]);
+    expect(await orderRowsFor(customer.id)).toBe(1);
+    expect(await itemRowsFor(product)).toBe(1);
   });
 
   it('same Idempotency-Key: 5 parallel requests → one order, same id everywhere, stock reserved once', async () => {
@@ -461,6 +518,7 @@ describe('POST /api/orders — idempotency', () => {
     expect(second.status).toBe(200);
     expect(second.body).toEqual(first.body);
     expect(await orderCount(db, customer.id)).toBe(1);
+    expect(await itemRowsFor(product)).toBe(1);
     expect(await stockOf(db, product)).toBe(9);
   });
 

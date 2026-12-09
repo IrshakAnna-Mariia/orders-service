@@ -20,3 +20,5 @@ export interface HealthDto {
   status: 'ok';
   db: 'ok';
 }
+
+export * from './pricing';

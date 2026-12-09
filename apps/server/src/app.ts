@@ -4,6 +4,8 @@ import type { ApiErrorBody, HealthDto } from '@orders-service/shared';
 import type { Db } from './db/pool';
 import type { Logger } from './lib/logger';
 import { AppError } from './lib/errors';
+import { customersRouter } from './routes/customers';
+import { productsRouter } from './routes/products';
 
 export interface AppDeps {
   db: Db;
@@ -34,7 +36,9 @@ export function createApp({ db, logger }: AppDeps) {
     res.json(body);
   });
 
-  // Feature routers are mounted here per ticket, e.g. api.use('/orders', ordersRouter(deps))
+  api.use('/products', productsRouter({ db }));
+  api.use('/customers', customersRouter({ db }));
+  // Further feature routers are mounted here per ticket, e.g. api.use('/orders', ordersRouter(deps))
 
   app.use('/api', api);
   app.use((_req, _res, next) => next(new AppError('NOT_FOUND', 404, 'Route not found')));

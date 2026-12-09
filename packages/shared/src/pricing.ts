@@ -1,4 +1,4 @@
-import type { Category, DeliveryCountry, Minor } from "./index";
+import type { Category, DeliveryCountry, Minor } from './domain';
 
 /**
  * Pricing engine — pure functions, integer minor units only (see skill money-and-pricing, ASSUMPTIONS A-03/A-04).
@@ -57,22 +57,14 @@ export interface PriceResult {
 
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 
-function assertInt(
-  name: string,
-  value: number,
-  min: number,
-  max = Number.MAX_SAFE_INTEGER,
-): void {
+function assertInt(name: string, value: number, min: number, max = Number.MAX_SAFE_INTEGER): void {
   if (!Number.isSafeInteger(value) || value < min || value > max) {
-    throw new RangeError(
-      `${name} must be an integer in [${min}, ${max}], got ${value}`,
-    );
+    throw new RangeError(`${name} must be an integer in [${min}, ${max}], got ${value}`);
   }
 }
 
 function assertSafe(name: string, value: number): number {
-  if (!Number.isSafeInteger(value))
-    throw new RangeError(`${name} exceeds the safe integer range`);
+  if (!Number.isSafeInteger(value)) throw new RangeError(`${name} exceeds the safe integer range`);
   return value;
 }
 
@@ -81,14 +73,11 @@ function assertSafe(name: string, value: number): number {
  * BigInt keeps the intermediate 2ab exact far beyond 2^53; only the result must be a safe integer.
  */
 export function roundHalfUpDiv(a: number, b: number, c: number): number {
-  assertInt("a", a, 0);
-  assertInt("b", b, 0);
-  assertInt("c", c, 1);
+  assertInt('a', a, 0);
+  assertInt('b', b, 0);
+  assertInt('c', c, 1);
   const result = (2n * BigInt(a) * BigInt(b) + BigInt(c)) / (2n * BigInt(c));
-  if (result > MAX_SAFE)
-    throw new RangeError(
-      "roundHalfUpDiv result exceeds the safe integer range",
-    );
+  if (result > MAX_SAFE) throw new RangeError('roundHalfUpDiv result exceeds the safe integer range');
   return Number(result);
 }
 
@@ -99,30 +88,16 @@ export function vatRateBpsFor(country: DeliveryCountry): number {
   return VAT_RATE_BPS[country];
 }
 
-function priceLine(
-  line: PriceLineInput,
-  vatBps: number,
-  coupon: PriceCoupon | undefined,
-): PriceLine {
+function priceLine(line: PriceLineInput, vatBps: number, coupon: PriceCoupon | undefined): PriceLine {
   assertInt(`quantity of ${line.productId}`, line.quantity, 1);
   assertInt(`unitPriceMinor of ${line.productId}`, line.unitPriceMinor, 0);
 
-  const subtotalMinor = assertSafe(
-    `subtotal of ${line.productId}`,
-    line.unitPriceMinor * line.quantity,
-  );
-  const eligible =
-    coupon !== undefined &&
-    (coupon.category === null || coupon.category === line.category);
-  const discountMinor = eligible
-    ? roundHalfUpDiv(subtotalMinor, coupon.discountBps, BPS_100)
-    : 0;
+  const subtotalMinor = assertSafe(`subtotal of ${line.productId}`, line.unitPriceMinor * line.quantity);
+  const eligible = coupon !== undefined && (coupon.category === null || coupon.category === line.category);
+  const discountMinor = eligible ? roundHalfUpDiv(subtotalMinor, coupon.discountBps, BPS_100) : 0;
   const netMinor = subtotalMinor - discountMinor; // discount ≤ subtotal because discountBps ≤ 100%
   const vatMinor = roundHalfUpDiv(netMinor, vatBps, BPS_100); // VAT on the discounted net (A-04)
-  const totalMinor = assertSafe(
-    `total of ${line.productId}`,
-    netMinor + vatMinor,
-  );
+  const totalMinor = assertSafe(`total of ${line.productId}`, netMinor + vatMinor);
 
   return {
     productId: line.productId,
@@ -134,10 +109,7 @@ function priceLine(
   };
 }
 
-function sum(
-  lines: PriceLine[],
-  key: keyof Omit<PriceLine, "productId">,
-): Minor {
+function sum(lines: PriceLine[], key: keyof Omit<PriceLine, 'productId'>): Minor {
   return lines.reduce((acc, l) => assertSafe(`order ${key}`, acc + l[key]), 0);
 }
 
@@ -147,16 +119,16 @@ function sum(
  */
 export function calculatePrice(input: PriceInput): PriceResult {
   const { lines, vatBps, coupon } = input;
-  if (lines.length === 0) throw new RangeError("lines must not be empty");
-  assertInt("vatBps", vatBps, 0, BPS_100);
-  if (coupon) assertInt("coupon.discountBps", coupon.discountBps, 1, BPS_100);
+  if (lines.length === 0) throw new RangeError('lines must not be empty');
+  assertInt('vatBps', vatBps, 0, BPS_100);
+  if (coupon) assertInt('coupon.discountBps', coupon.discountBps, 1, BPS_100);
 
   const priced = lines.map((line) => priceLine(line, vatBps, coupon));
   return {
     lines: priced,
-    subtotalMinor: sum(priced, "subtotalMinor"),
-    discountMinor: sum(priced, "discountMinor"),
-    vatMinor: sum(priced, "vatMinor"),
-    totalMinor: sum(priced, "totalMinor"),
+    subtotalMinor: sum(priced, 'subtotalMinor'),
+    discountMinor: sum(priced, 'discountMinor'),
+    vatMinor: sum(priced, 'vatMinor'),
+    totalMinor: sum(priced, 'totalMinor'),
   };
 }

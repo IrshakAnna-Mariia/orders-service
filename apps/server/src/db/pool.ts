@@ -29,6 +29,18 @@ export async function withTransaction<T>(db: Db, fn: (client: DbClient) => Promi
   }
 }
 
+export const DEFAULT_LOCK_TIMEOUT_MS = 5000;
+
+/** Transaction-local lock_timeout: applies to every lock wait in this transaction, resets at COMMIT/ROLLBACK. */
+export async function setLockTimeout(tx: DbClient, ms: number): Promise<void> {
+  await tx.query(`SELECT set_config('lock_timeout', $1, true)`, [`${ms}ms`]);
+}
+
+/** SQLSTATE 55P03 lock_not_available: raised when lock_timeout expires. */
+export function isLockTimeout(error: unknown): boolean {
+  return (error as { code?: string })?.code === '55P03';
+}
+
 /** True for Postgres unique-constraint violations (optionally for a specific constraint). */
 export function isUniqueViolation(error: unknown, constraint?: string): boolean {
   const e = error as { code?: string; constraint?: string };

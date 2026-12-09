@@ -1,18 +1,22 @@
 import { createHash } from 'node:crypto';
 import type {
-  Category,
   CreateOrderRequest,
-  Currency,
-  DeliveryCountry,
   OrderDto,
   OrderLineDto,
-  OrderStatus,
-  PaymentStatus,
   QuoteDto,
   QuoteRequest,
 } from '@orders-service/shared';
-import { isUniqueViolation, withTransaction, type Db, type DbClient } from '../db/pool';
-import { AppError } from '../lib/errors';
+import {
+  DEFAULT_LOCK_TIMEOUT_MS,
+  isLockTimeout,
+  isUniqueViolation,
+  setLockTimeout,
+  withTransaction,
+  type Db,
+  type DbClient,
+} from '../db/pool';
+import { AppError, serviceBusy } from '../lib/errors';
+import { loadOrderDto } from './orderReadModel';
 import { buildDraft, findCustomerByEmail, type DraftCustomer, type OrderDraft } from './orderDraft';
 
 function toLineDto(l: OrderDraft['lines'][number]): OrderLineDto {
@@ -87,97 +91,11 @@ function requestHash(request: CreateOrderRequest): string {
     .digest('hex');
 }
 
-interface OrderRow {
-  id: string;
-  customer_name: string;
-  customer_email: string;
-  delivery_country: DeliveryCountry;
-  currency: Currency;
-  vat_rate_bps: number;
-  coupon_code: string | null;
-  coupon_discount_bps: number | null;
-  coupon_category: Category | null;
-  subtotal_minor: number;
-  discount_minor: number;
-  vat_minor: number;
-  total_minor: number;
-  payment_status: PaymentStatus;
-  order_status: OrderStatus;
-  created_at: Date;
-  expires_at: Date;
-  idempotency_request_hash: string | null;
-}
-
-interface OrderItemRow {
-  product_id: string;
-  product_name: string;
-  product_category: Category | null;
-  unit_price_minor: number;
-  quantity: number;
-  line_subtotal_minor: number;
-  line_discount_minor: number;
-  line_net_minor: number;
-  line_vat_minor: number;
-  line_total_minor: number;
-}
-
-/** The order as stored (snapshots only — never recomputed from current product data). */
-async function loadOrderDto(tx: DbClient, orderId: string): Promise<OrderDto> {
-  const { rows } = await tx.query<OrderRow>(`SELECT * FROM orders WHERE id = $1`, [orderId]);
-  const o = rows[0]!;
-  const items = await tx.query<OrderItemRow>(
-    `SELECT * FROM order_items WHERE order_id = $1 ORDER BY product_id`,
-    [orderId],
-  );
-  return {
-    id: o.id,
-    paymentStatus: o.payment_status,
-    orderStatus: o.order_status,
-    customer: { name: o.customer_name, email: o.customer_email },
-    deliveryCountry: o.delivery_country,
-    currency: o.currency,
-    vatRateBps: o.vat_rate_bps,
-    coupon:
-      o.coupon_code === null
-        ? null
-        : {
-            code: o.coupon_code,
-            discountBps: o.coupon_discount_bps!,
-            category: o.coupon_category,
-          },
-    lines: items.rows.map((i) => ({
-      productId: i.product_id,
-      productName: i.product_name,
-      category: i.product_category,
-      unitPriceMinor: i.unit_price_minor,
-      quantity: i.quantity,
-      subtotalMinor: i.line_subtotal_minor,
-      discountMinor: i.line_discount_minor,
-      netMinor: i.line_net_minor,
-      vatMinor: i.line_vat_minor,
-      totalMinor: i.line_total_minor,
-    })),
-    subtotalMinor: o.subtotal_minor,
-    discountMinor: o.discount_minor,
-    vatMinor: o.vat_minor,
-    totalMinor: o.total_minor,
-    createdAt: o.created_at.toISOString(),
-    expiresAt: o.expires_at.toISOString(),
-  };
-}
-
 export interface CreateOrderOptions {
   idempotencyKey?: string | undefined;
   paymentTtlSeconds: number;
   /** Max wait for any lock (idempotency key, product rows, coupon row) before giving up with 503. Default 5000. */
   lockTimeoutMs?: number | undefined;
-}
-
-export const DEFAULT_LOCK_TIMEOUT_MS = 5000;
-
-/** SQLSTATE 55P03 lock_not_available: raised when lock_timeout expires. */
-function isLockTimeout(error: unknown): boolean {
-  return (error as { code?: string })?.code === '55P03';
 }
 
 /**
@@ -201,11 +119,7 @@ export async function createOrder(
     }
   } catch (error) {
     if (isLockTimeout(error)) {
-      throw new AppError(
-        'SERVICE_BUSY',
-        503,
-        'We are busy processing other orders for these items, please try again',
-      );
+      throw serviceBusy();
     }
     throw error;
   }
@@ -225,7 +139,7 @@ async function createOrderOnce(
 
   return withTransaction(db, async (tx) => {
     // Transaction-local (is_local = true): applies to every lock wait below, then resets at COMMIT/ROLLBACK.
-    await tx.query(`SELECT set_config('lock_timeout', $1, true)`, [`${lockTimeoutMs}ms`]);
+    await setLockTimeout(tx, lockTimeoutMs);
     const customer = await requireCustomer(tx, request.email);
 
     if (idempotencyKey !== undefined) {

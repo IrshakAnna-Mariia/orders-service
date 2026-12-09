@@ -1,17 +1,34 @@
 import { Router } from 'express';
-import { createOrderRequestSchema, idempotencyKeySchema, quoteRequestSchema } from '@orders-service/shared';
+import {
+  createOrderRequestSchema,
+  idempotencyKeySchema,
+  orderIdSchema,
+  payOrderRequestSchema,
+  quoteRequestSchema,
+} from '@orders-service/shared';
 import type { Db } from '../db/pool';
 import type { Logger } from '../lib/logger';
+import { AppError } from '../lib/errors';
+import { findOrderDto, orderNotFound } from '../services/orderReadModel';
 import { createOrder, quoteOrder } from '../services/orderService';
+import type { PaymentGateway } from '../services/paymentGateway';
+import { payOrder } from '../services/paymentService';
 
 export interface OrdersRouterDeps {
   db: Db;
   logger: Logger;
   paymentTtlSeconds: number;
   lockTimeoutMs?: number | undefined;
+  paymentGateway: PaymentGateway;
 }
 
-export function ordersRouter({ db, logger, paymentTtlSeconds, lockTimeoutMs }: OrdersRouterDeps) {
+export function ordersRouter({
+  db,
+  logger,
+  paymentTtlSeconds,
+  lockTimeoutMs,
+  paymentGateway,
+}: OrdersRouterDeps) {
   const router = Router();
 
   // T-301: review before placing. Same buildDraft as order creation; no side effects.
@@ -39,6 +56,47 @@ export function ordersRouter({ db, logger, paymentTtlSeconds, lockTimeoutMs }: O
       replayed ? 'order replayed' : 'order created',
     );
     res.status(replayed ? 200 : 201).json(order);
+  });
+
+  /** A malformed id can't be an order: 404 rather than a uuid cast error. */
+  const parseOrderId = (raw: string) => {
+    const parsed = orderIdSchema.safeParse(raw);
+    if (!parsed.success) throw orderNotFound();
+    return parsed.data;
+  };
+
+  // Order details: stored snapshot + effective (deadline-aware) status, available actions, payment attempts.
+  router.get('/:id', async (req, res) => {
+    const order = await findOrderDto(db, parseOrderId(req.params.id));
+    if (!order) throw orderNotFound();
+    res.json(order);
+  });
+
+  // T-401: simulated payment. Idempotency-Key is required: one key = one attempt; 201 new attempt, 200 replay.
+  router.post('/:id/payments', async (req, res) => {
+    const orderId = parseOrderId(req.params.id);
+    const request = payOrderRequestSchema.parse(req.body);
+    const rawKey = req.get('Idempotency-Key');
+    if (rawKey === undefined) {
+      throw new AppError('IDEMPOTENCY_KEY_REQUIRED', 400, 'Payments need an Idempotency-Key header');
+    }
+    const idempotencyKey = idempotencyKeySchema.parse(rawKey);
+
+    const { attempt, order, replayed } = await payOrder(db, paymentGateway, orderId, request, {
+      idempotencyKey,
+      lockTimeoutMs,
+    });
+    logger.info(
+      {
+        orderId,
+        attemptId: attempt.id,
+        outcome: attempt.outcome,
+        replayed,
+        paymentStatus: order.paymentStatus,
+      },
+      replayed ? 'payment replayed' : 'payment attempt recorded',
+    );
+    res.status(replayed ? 200 : 201).json({ attempt, order });
   });
 
   return router;

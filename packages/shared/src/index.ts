@@ -22,3 +22,4 @@ export interface HealthDto {
 }
 
 export * from './pricing';
+export * from './coupons';

@@ -19,12 +19,13 @@ Brief: `docs/brief.md`. Tickets: `docs/planning/features/F*/T-*.md`. Assumptions
 - `npm run typecheck`, `npm run lint`
 
 ## Non-negotiable rules
-- Money: integer minor units only. Never floats, never `toFixed` for calculations. Rounding = half-up, per line. See skill `money-and-pricing`.
+- Money: integer minor units only. Never floats, never `toFixed` for calculations. Rounding = half-up, per line. Format only in the UI via `Intl.NumberFormat`. See skill `money-and-pricing`.
 - Status changes: ONLY via conditional `UPDATE ... WHERE status = <expected>` and check affected rows. Never read-then-write. See skill `order-state-machine`.
 - Never use `setTimeout`/in-memory timers or in-process cron in the API for business deadlines (expiry). The worker owns time-based work; state lives in the DB.
 - Side effects after commit (email, refund processing) go through `outbox_events` written in the SAME transaction. Never `await sendEmail()` in a request handler. See skill `background-jobs`.
 - Orders store snapshots (prices, names, VAT rate, coupon %) — never recompute a placed order from current product data.
-- Validate all input with zod schemas from `packages/shared`.
+- Validate all input with zod schemas from `packages/shared`. Import request/response types and schemas from `@orders-service/shared`; never duplicate API types in the web app.
+- Frontend work in `apps/web`: follow skill `frontend-conventions`.
 - Every handler/worker log line includes `orderId` when available (pino).
 
 ## Workflow

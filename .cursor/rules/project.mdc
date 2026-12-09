@@ -1,0 +1,10 @@
+---
+description: orders-service Orders project conventions (mirrors CLAUDE.md; frontend.mdc mirrors .claude/skills/frontend-conventions)
+alwaysApply: true
+---
+- Monorepo: apps/server (Express+TS, api.ts + worker.ts), apps/web (Vite+React+TS), packages/shared (zod schemas, types, pricing).
+- Money is integer minor units; never floats or toFixed in calculations. Format only in UI via Intl.NumberFormat.
+- Import request/response types and zod schemas from `@orders-service/shared`; never duplicate API types in the web app.
+- Status changes on the server only via conditional UPDATE with expected current status.
+- No business timers in the API process; no email sending inside request handlers (use outbox).
+- Commit format: type(T-XXX): summary.

@@ -8,9 +8,10 @@ export interface OrdersRouterDeps {
   db: Db;
   logger: Logger;
   paymentTtlSeconds: number;
+  lockTimeoutMs?: number | undefined;
 }
 
-export function ordersRouter({ db, logger, paymentTtlSeconds }: OrdersRouterDeps) {
+export function ordersRouter({ db, logger, paymentTtlSeconds, lockTimeoutMs }: OrdersRouterDeps) {
   const router = Router();
 
   // T-301: review before placing. Same buildDraft as order creation; no side effects.
@@ -26,6 +27,7 @@ export function ordersRouter({ db, logger, paymentTtlSeconds }: OrdersRouterDeps
     const { order, replayed } = await createOrder(db, request, {
       idempotencyKey,
       paymentTtlSeconds,
+      lockTimeoutMs,
     });
     logger.info(
       {

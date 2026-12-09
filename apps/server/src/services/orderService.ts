@@ -58,7 +58,10 @@ async function requireCustomer(tx: DbClient, email: string): Promise<DraftCustom
   return customer;
 }
 
-/** Price breakdown for review (T-301). Read-only transaction: one consistent snapshot, no writes possible. */
+/**
+ * Price breakdown for review (T-301). Read-only transaction: no writes possible. Default READ COMMITTED, so each
+ * query sees its own snapshot; fine for an advisory quote (createOrder re-reads everything under row locks).
+ */
 export async function quoteOrder(db: Db, request: QuoteRequest): Promise<QuoteDto> {
   return withTransaction(db, async (tx) => {
     await tx.query('SET TRANSACTION READ ONLY');
@@ -166,6 +169,46 @@ async function loadOrderDto(tx: DbClient, orderId: string): Promise<OrderDto> {
 export interface CreateOrderOptions {
   idempotencyKey?: string | undefined;
   paymentTtlSeconds: number;
+  /** Max wait for any lock (idempotency key, product rows, coupon row) before giving up with 503. Default 5000. */
+  lockTimeoutMs?: number | undefined;
+}
+
+export const DEFAULT_LOCK_TIMEOUT_MS = 5000;
+
+/** SQLSTATE 55P03 lock_not_available: raised when lock_timeout expires. */
+function isLockTimeout(error: unknown): boolean {
+  return (error as { code?: string })?.code === '55P03';
+}
+
+/**
+ * Places an order (see createOrderOnce). Two backstops around the transaction:
+ * - a unique violation on orders_idempotency_uq (only possible if the advisory lock were bypassed) is retried once
+ *   in a fresh transaction, where the replay path finds the committed order: 200 replay or 422, never a 500;
+ * - lock_timeout (a stuck transaction holding a product/coupon row) → 503 SERVICE_BUSY instead of hanging
+ *   while holding a pool connection.
+ */
+export async function createOrder(
+  db: Db,
+  request: CreateOrderRequest,
+  options: CreateOrderOptions,
+): Promise<{ order: OrderDto; replayed: boolean }> {
+  try {
+    try {
+      return await createOrderOnce(db, request, options);
+    } catch (error) {
+      if (!isUniqueViolation(error, 'orders_idempotency_uq')) throw error;
+      return await createOrderOnce(db, request, options);
+    }
+  } catch (error) {
+    if (isLockTimeout(error)) {
+      throw new AppError(
+        'SERVICE_BUSY',
+        503,
+        'We are busy processing other orders for these items, please try again',
+      );
+    }
+    throw error;
+  }
 }
 
 /**
@@ -173,14 +216,16 @@ export interface CreateOrderOptions {
  * idempotency advisory lock → products (id order) → coupon row.
  * Returns replayed=true when an earlier request with the same Idempotency-Key already created the order.
  */
-export async function createOrder(
+async function createOrderOnce(
   db: Db,
   request: CreateOrderRequest,
-  { idempotencyKey, paymentTtlSeconds }: CreateOrderOptions,
+  { idempotencyKey, paymentTtlSeconds, lockTimeoutMs = DEFAULT_LOCK_TIMEOUT_MS }: CreateOrderOptions,
 ): Promise<{ order: OrderDto; replayed: boolean }> {
   const hash = idempotencyKey === undefined ? null : requestHash(request);
 
   return withTransaction(db, async (tx) => {
+    // Transaction-local (is_local = true): applies to every lock wait below, then resets at COMMIT/ROLLBACK.
+    await tx.query(`SELECT set_config('lock_timeout', $1, true)`, [`${lockTimeoutMs}ms`]);
     const customer = await requireCustomer(tx, request.email);
 
     if (idempotencyKey !== undefined) {

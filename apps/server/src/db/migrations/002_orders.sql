@@ -50,8 +50,9 @@ CREATE TABLE orders (
   CONSTRAINT orders_paid_at_matches     CHECK ((paid_at IS NOT NULL) = (payment_status IN ('paid', 'refund_pending', 'refunded'))),
   CONSTRAINT orders_expired_at_matches  CHECK ((expired_at IS NOT NULL) = (payment_status = 'expired')),
   CONSTRAINT orders_refunded_at_matches CHECK ((refunded_at IS NOT NULL) = (payment_status = 'refunded')),
-  -- POST /orders replay: INSERT ... ON CONFLICT (customer_id, idempotency_key) DO NOTHING → return the existing order.
-  -- Inserted FIRST in the creation transaction, so a concurrent replay waits here instead of failing on stock. NULLs don't collide.
+  -- POST /orders replay. Creation takes pg_advisory_xact_lock(customer:key) FIRST, then looks the key up here: a
+  -- concurrent duplicate waits on the lock and then finds the committed order. This constraint is the backstop
+  -- (a violation is retried once → replay). NULLs don't collide. (Comment corrected after review; no schema change.)
   CONSTRAINT orders_idempotency_uq UNIQUE (customer_id, idempotency_key)
 );
 

@@ -71,6 +71,20 @@ async function orderItemCount(): Promise<number> {
   return rows[0]!.n;
 }
 
+/** Waits until some session is blocked on a lock inside an INSERT INTO orders (for deterministic race tests). */
+async function waitForLockedInsert(timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const { rows } = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM pg_stat_activity
+       WHERE wait_event_type = 'Lock' AND query LIKE 'INSERT INTO orders%'`,
+    );
+    if (rows[0]!.n > 0) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  throw new Error('no INSERT INTO orders blocked on a lock');
+}
+
 const STANDARD_TOTALS = {
   subtotalMinor: 75905,
   discountMinor: 7591,
@@ -328,6 +342,96 @@ describe('POST /api/orders — create', () => {
     expect(await itemRowsFor(chair)).toBe(1);
   });
 
+  /**
+   * IE customer, EUR prices, 23% VAT, 10% coupon. Hand-computed, half-up per line, discount before VAT:
+   *   a   167 × 1: subtotal 167,  discount 16.7 → 17,   net 150,  VAT 34.5 → 35,     total 185
+   *   b  1005 × 2: subtotal 2010, discount 201,         net 1809, VAT 416.07 → 416,  total 2225
+   *   order: subtotal 2177, discount 218, VAT 451, total 2410
+   */
+  it('IE order end to end: EUR prices, 23% VAT, half-up rounding stored per line', async () => {
+    const customer = await createCustomer(db, { country: 'IE' });
+    const a = await createProduct(db, { eur: 167, gbp: 999 });
+    const b = await createProduct(db, { eur: 1005, gbp: 999 });
+    const coupon = await createCoupon(db, customer.id, { discountPercentage: 10 });
+
+    const res = await place({
+      email: customer.email,
+      items: [
+        { productId: a, quantity: 1 },
+        { productId: b, quantity: 2 },
+      ],
+      couponCode: coupon.code,
+    });
+    expect(res.status).toBe(201);
+    const order = res.body as OrderDto;
+    expect(order).toMatchObject({
+      deliveryCountry: 'IE',
+      currency: 'EUR',
+      vatRateBps: 2300,
+      subtotalMinor: 2177,
+      discountMinor: 218,
+      vatMinor: 451,
+      totalMinor: 2410,
+    });
+
+    const { rows } = await db.query(
+      `SELECT product_id, unit_price_minor, line_discount_minor, line_net_minor, line_vat_minor, line_total_minor
+       FROM order_items WHERE order_id = $1 ORDER BY line_total_minor`,
+      [order.id],
+    );
+    expect(rows).toEqual([
+      {
+        product_id: a,
+        unit_price_minor: 167,
+        line_discount_minor: 17,
+        line_net_minor: 150,
+        line_vat_minor: 35,
+        line_total_minor: 185,
+      },
+      {
+        product_id: b,
+        unit_price_minor: 1005,
+        line_discount_minor: 201,
+        line_net_minor: 1809,
+        line_vat_minor: 416,
+        line_total_minor: 2225,
+      },
+    ]);
+  });
+
+  it('a coupon becomes usable again once its order expires', async () => {
+    const { body } = await standardCart();
+    const first = await place(body);
+    expect(first.status).toBe(201);
+
+    // What the expiration sweeper will do (T-501): conditional transition, stock release is not needed here.
+    const expired = await db.query(
+      `UPDATE orders SET payment_status = 'expired', order_status = 'cancelled', expired_at = now()
+       WHERE id = $1 AND payment_status = 'pending'`,
+      [(first.body as OrderDto).id],
+    );
+    expect(expired.rowCount).toBe(1);
+
+    const second = await place(body);
+    expect(second.status).toBe(201);
+    expect((second.body as OrderDto).coupon).not.toBeNull();
+  });
+
+  it('a paid order keeps its coupon (422 COUPON_ALREADY_USED, A-06)', async () => {
+    const { body } = await standardCart();
+    const first = await place(body);
+    const paidUpdate = await db.query(
+      `UPDATE orders SET payment_status = 'paid', order_status = 'confirmed', paid_at = now()
+       WHERE id = $1 AND payment_status = 'pending'`,
+      [(first.body as OrderDto).id],
+    );
+    expect(paidUpdate.rowCount).toBe(1);
+
+    const second = await place(body);
+    expect(second.status).toBe(422);
+    expect(second.body.error.code).toBe('COUPON_ALREADY_USED');
+  });
+
   it('404 for an unknown email, nothing written', async () => {
     const product = await createProduct(db, { inStock: 3 });
     const ordersBefore = await orderCount(db); // test files run sequentially, so global counts are stable
@@ -533,6 +637,81 @@ describe('POST /api/orders — idempotency', () => {
     expect(await orderCount(db, customer.id)).toBe(1);
   });
 
+  it('a replay returns the stored order even after it was paid, stock ran out and prices changed', async () => {
+    const { customer, gift, sofa, body } = await standardCart(); // includes a coupon: no COUPON_ALREADY_USED on replay
+    const key = randomUUID();
+    const first = await place(body, key);
+    expect(first.status).toBe(201);
+    const created = first.body as OrderDto;
+
+    await db.query(
+      `UPDATE orders SET payment_status = 'paid', order_status = 'confirmed', paid_at = now()
+       WHERE id = $1 AND payment_status = 'pending'`,
+      [created.id],
+    );
+    await db.query(
+      `UPDATE products SET in_stock = 0, price_gbp_minor = price_gbp_minor + 100 WHERE id = ANY($1)`,
+      [[gift, sofa]],
+    );
+
+    const replay = await place(body, key);
+    expect(replay.status).toBe(200);
+    expect(replay.body).toMatchObject({
+      id: created.id,
+      paymentStatus: 'paid',
+      orderStatus: 'confirmed',
+      ...STANDARD_TOTALS, // snapshot, not recomputed from the new prices
+    });
+    expect(await orderCount(db, customer.id)).toBe(1);
+    expect(await stockOf(db, gift)).toBe(0); // nothing reserved again
+  });
+
+  it('422 IDEMPOTENCY_KEY_REUSED when only expectedTotalMinor differs', async () => {
+    const { customer, body } = await standardCart();
+    const key = randomUUID();
+    expect((await place({ ...body, expectedTotalMinor: STANDARD_TOTALS.totalMinor }, key)).status).toBe(201);
+    const res = await place(body, key);
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
+    expect(await orderCount(db, customer.id)).toBe(1);
+  });
+
+  it('backstop: a key committed by a transaction that skipped the advisory lock → retried, never a 500', async () => {
+    const customer = await createCustomer(db);
+    const product = await createProduct(db, { inStock: 5 });
+    const key = randomUUID();
+
+    // A writer that does NOT take the advisory lock inserts the same key (different request hash), uncommitted.
+    const rogue = await db.connect();
+    try {
+      await rogue.query('BEGIN');
+      await rogue.query(
+        `INSERT INTO orders (customer_id, customer_email, customer_name, delivery_country, currency, vat_rate_bps,
+           subtotal_minor, discount_minor, vat_minor, total_minor, idempotency_key, idempotency_request_hash, expires_at)
+         VALUES ($1, $2, $3, 'GB', 'GBP', 2000, 1000, 0, 200, 1200, $4, 'other-request', now() + interval '10 minutes')`,
+        [customer.id, customer.email, customer.name, key],
+      );
+
+      // The API request passes its lookup (row not visible yet), then blocks on the unique index in its INSERT.
+      const pending = place(
+        { email: customer.email, items: [{ productId: product, quantity: 1 }] },
+        key,
+      ).then((r) => r);
+      await waitForLockedInsert();
+      await rogue.query('COMMIT');
+
+      const res = await pending;
+      // First attempt: 23505 on orders_idempotency_uq → rolled back; retry finds the committed row → hash differs.
+      expect(res.status).toBe(422);
+      expect(res.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
+      expect(await orderCount(db, customer.id)).toBe(1);
+      expect(await stockOf(db, product)).toBe(5);
+    } finally {
+      await rogue.query('ROLLBACK').catch(() => undefined);
+      rogue.release();
+    }
+  });
+
   it('keys are scoped per customer', async () => {
     const product = await createProduct(db);
     const key = randomUUID();
@@ -563,5 +742,38 @@ describe('POST /api/orders — idempotency', () => {
       'x'.repeat(101),
     );
     expect(res.status).toBe(400);
+  });
+});
+
+describe('POST /api/orders — lock timeout', () => {
+  // Short timeout so the test is fast; production default is 5 s (DEFAULT_LOCK_TIMEOUT_MS).
+  const busyApi = supertest(
+    createApp({ db, logger: pino({ level: 'silent' }), paymentTtlSeconds: TTL, lockTimeoutMs: 200 }),
+  );
+
+  it('503 SERVICE_BUSY instead of hanging when a product row stays locked; nothing written', async () => {
+    const customer = await createCustomer(db);
+    const product = await createProduct(db, { inStock: 5 });
+    const body = { email: customer.email, items: [{ productId: product, quantity: 1 }] };
+
+    const holder = await db.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query(`SELECT id FROM products WHERE id = $1 FOR UPDATE`, [product]);
+
+      const started = Date.now();
+      const res = await busyApi.post('/api/orders').send(body);
+      expect(res.status).toBe(503);
+      expect(res.body.error.code).toBe('SERVICE_BUSY');
+      expect(Date.now() - started).toBeLessThan(3000);
+    } finally {
+      await holder.query('ROLLBACK');
+      holder.release();
+    }
+
+    expect(await orderCount(db, customer.id)).toBe(0);
+    expect(await stockOf(db, product)).toBe(5);
+    // The timeout was transaction-local: the same pool places the order once the lock is gone.
+    expect((await busyApi.post('/api/orders').send(body)).status).toBe(201);
   });
 });

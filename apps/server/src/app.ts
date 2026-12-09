@@ -13,10 +13,12 @@ export interface AppDeps {
   logger: Logger;
   /** Payment deadline after order creation (config PAYMENT_TTL_SECONDS). */
   paymentTtlSeconds?: number;
+  /** Max lock wait in order creation before 503 SERVICE_BUSY (default 5000 ms; lowered in tests). */
+  lockTimeoutMs?: number;
 }
 
 /** Builds the Express app without listening — used by api.ts and by supertest in tests. */
-export function createApp({ db, logger, paymentTtlSeconds = 600 }: AppDeps) {
+export function createApp({ db, logger, paymentTtlSeconds = 600, lockTimeoutMs }: AppDeps) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '100kb' }));
@@ -41,7 +43,7 @@ export function createApp({ db, logger, paymentTtlSeconds = 600 }: AppDeps) {
 
   api.use('/products', productsRouter({ db }));
   api.use('/customers', customersRouter({ db }));
-  api.use('/orders', ordersRouter({ db, logger, paymentTtlSeconds }));
+  api.use('/orders', ordersRouter({ db, logger, paymentTtlSeconds, lockTimeoutMs }));
   // Further feature routers are mounted here per ticket, e.g. api.use('/orders', ordersRouter(deps))
 
   app.use('/api', api);

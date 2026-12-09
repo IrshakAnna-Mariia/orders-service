@@ -216,6 +216,30 @@ describe('POST /api/orders — create', () => {
     });
   });
 
+  // Not enforced by the database (see 004_review_fixes.sql): asserted here on the stored rows, not the DTO.
+  it('stores order totals equal to the sums of its lines', async () => {
+    const { body } = await standardCart();
+    const res = await place(body);
+    expect(res.status).toBe(201);
+    const { rows } = await db.query(
+      `SELECT o.subtotal_minor, o.discount_minor, o.vat_minor, o.total_minor,
+              sum(i.line_subtotal_minor) AS items_subtotal, sum(i.line_discount_minor) AS items_discount,
+              sum(i.line_vat_minor) AS items_vat, sum(i.line_total_minor) AS items_total
+       FROM orders o JOIN order_items i ON i.order_id = o.id
+       WHERE o.id = $1
+       GROUP BY o.id`,
+      [(res.body as OrderDto).id],
+    );
+    const r = rows[0]!;
+    expect([r.items_subtotal, r.items_discount, r.items_vat, r.items_total]).toEqual([
+      r.subtotal_minor,
+      r.discount_minor,
+      r.vat_minor,
+      r.total_minor,
+    ]);
+    expect(Number(r.total_minor)).toBe(STANDARD_TOTALS.totalMinor);
+  });
+
   it('sets expires_at = created_at + PAYMENT_TTL_SECONDS using the DB clock', async () => {
     const { body } = await standardCart();
     const order = (await place(body)).body as OrderDto;

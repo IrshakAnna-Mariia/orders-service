@@ -4,6 +4,7 @@ import {
   idempotencyKeySchema,
   orderIdSchema,
   payOrderRequestSchema,
+  refundOrderRequestSchema,
   quoteRequestSchema,
 } from '@orders-service/shared';
 import type { Db } from '../db/pool';
@@ -13,6 +14,7 @@ import { findOrderDto, orderNotFound } from '../services/orderReadModel';
 import { createOrder, quoteOrder } from '../services/orderService';
 import type { PaymentGateway } from '../services/paymentGateway';
 import { payOrder } from '../services/paymentService';
+import { requestRefund } from '../services/refundService';
 
 export interface OrdersRouterDeps {
   db: Db;
@@ -97,6 +99,24 @@ export function ordersRouter({
       replayed ? 'payment replayed' : 'payment attempt recorded',
     );
     res.status(replayed ? 200 : 201).json({ attempt, order });
+  });
+
+  // T-701: full refund request. Recorded here (202), processed by the worker; same Idempotency-Key rules as payments.
+  router.post('/:id/refunds', async (req, res) => {
+    const orderId = parseOrderId(req.params.id);
+    refundOrderRequestSchema.parse(req.body ?? {});
+    const rawKey = req.get('Idempotency-Key');
+    if (rawKey === undefined) {
+      throw new AppError('IDEMPOTENCY_KEY_REQUIRED', 400, 'Refunds need an Idempotency-Key header');
+    }
+    const idempotencyKey = idempotencyKeySchema.parse(rawKey);
+
+    const { refund, order, replayed } = await requestRefund(db, orderId, { idempotencyKey, lockTimeoutMs });
+    logger.info(
+      { orderId, refundId: refund.id, replayed, paymentStatus: order.paymentStatus },
+      replayed ? 'refund request replayed' : 'refund requested',
+    );
+    res.status(replayed ? 200 : 202).json({ refund, order });
   });
 
   return router;

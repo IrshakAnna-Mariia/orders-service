@@ -29,6 +29,11 @@ export interface ClaimOptions {
 
 export interface OutboxRelayOptions extends ClaimOptions {
   handlers: OutboxHandlers;
+  /**
+   * Per event type: runs before an event is dead-lettered, to undo business state that would otherwise stay stuck
+   * (e.g. a refund left in refund_pending). If the hook fails, the event is retried instead of going dead.
+   */
+  deadLetterHooks?: OutboxHandlers;
   maxAttempts?: number;
   backoffBaseMs?: number;
   backoffMaxMs?: number;
@@ -132,6 +137,7 @@ export async function processOutboxBatchOnce(
   db: Db,
   {
     handlers,
+    deadLetterHooks = {},
     maxAttempts = 5,
     backoffBaseMs = 2_000,
     backoffMaxMs = 300_000,
@@ -157,6 +163,17 @@ export async function processOutboxBatchOnce(
       attempt: event.attempts,
     });
     const fail = async (error: string, dead: boolean) => {
+      const hook = deadLetterHooks[event.type];
+      if (dead && hook) {
+        try {
+          await hook(event);
+        } catch (err) {
+          // Business state not repaired yet: keep the event alive and try again later.
+          dead = false;
+          error = `${error}; dead-letter hook failed: ${err instanceof Error ? err.message : String(err)}`;
+          log?.error({ error }, 'dead-letter hook failed, event kept for retry');
+        }
+      }
       const retryInMs = backoffMs(event.attempts, backoffBaseMs, backoffMaxMs, random);
       if (!(await failOutboxEvent(db, event, { dead, retryInMs, error }))) {
         log?.warn('lease lost before recording the failure; another relay owns the event now');

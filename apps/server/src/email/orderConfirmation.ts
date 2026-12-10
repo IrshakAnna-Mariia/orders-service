@@ -75,3 +75,34 @@ ${totals.map(([label, value]) => `<tr>${cell(label)}${cell(label === 'Total' ? `
     html,
   };
 }
+
+/** Refund confirmation (T-701, optional email): the full amount paid, from the order snapshot. */
+export function renderRefundConfirmation(order: OrderDto, eventId: string): MailMessage {
+  const amount = formatMoney(order.totalMinor, order.currency);
+  const shortId = order.id.slice(0, 8).toUpperCase();
+  const text = [
+    `Hi ${order.customer.name},`,
+    '',
+    `Your refund for order ${shortId} has been processed: ${amount} (incl. VAT) is on its way back to you.`,
+    '',
+    ...order.lines.map(
+      (l) => `- ${l.productName} × ${l.quantity}: ${formatMoney(l.totalMinor, order.currency)}`,
+    ),
+    '',
+    `Order id: ${order.id}`,
+  ].join('\n');
+  const html = `<!doctype html>
+<html><body style="font-family:Arial,sans-serif;color:#222">
+<p>Hi ${escapeHtml(order.customer.name)},</p>
+<p>Your refund for order <strong>${shortId}</strong> has been processed: <strong>${amount}</strong> (incl. VAT) is on its way back to you.</p>
+<ul>${order.lines.map((l) => `<li>${escapeHtml(l.productName)} × ${l.quantity}: ${formatMoney(l.totalMinor, order.currency)}</li>`).join('')}</ul>
+<p style="color:#666">Order id: ${order.id}</p>
+</body></html>`;
+  return {
+    messageId: messageIdFor(eventId),
+    to: order.customer.email,
+    subject: `Refund for order ${shortId}: ${amount}`,
+    text,
+    html,
+  };
+}

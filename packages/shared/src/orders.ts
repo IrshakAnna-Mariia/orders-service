@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Category, Currency, DeliveryCountry, Minor } from './domain';
 import { customerLookupSchema } from './customers';
 import type { PaymentAttemptDto } from './payments';
+import type { RefundDto } from './refunds';
 
 /** Sanity limits (A-16). */
 export const MAX_ORDER_LINES = 50;
@@ -164,6 +165,8 @@ export interface OrderDto {
   expiresAt: string;
   /** ISO 8601, DB clock; null until paid */
   paidAt: string | null;
+  /** ISO 8601, DB clock; null until refunded */
+  refundedAt: string | null;
   /** Stored status with the deadline applied (see effectiveStatus): what the UI shows. */
   effectivePaymentStatus: PaymentStatus;
   effectiveOrderStatus: OrderStatus;
@@ -172,4 +175,6 @@ export interface OrderDto {
   paymentAttempts: PaymentAttemptDto[];
   /** Oldest first; e.g. order.paid → confirmation email (T-601). */
   notifications: NotificationDto[];
+  /** Oldest first: failed (declined) refunds stay listed, a new request is allowed after one. */
+  refunds: RefundDto[];
 }

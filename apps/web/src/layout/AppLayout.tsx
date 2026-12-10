@@ -1,11 +1,36 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import { useCart } from '../cart/CartProvider';
 import { useSession } from '../session/SessionProvider';
 
 const navLink = ({ isActive }: { isActive: boolean }) =>
   `rounded-md px-3 py-2 text-sm font-medium transition-colors ${
     isActive ? 'bg-indigo-50 text-indigo-700' : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
   }`;
+
+/** Cart link with the item-count badge (T-802). Only rendered for an identified customer (inside CartProvider). */
+function CartLink() {
+  const { count } = useCart();
+  return (
+    <NavLink
+      to="/cart"
+      className={navLink}
+      aria-label={count ? `Cart, ${count} ${count === 1 ? 'item' : 'items'}` : 'Cart'}
+    >
+      <span className="inline-flex items-center gap-1.5">
+        Cart
+        {count > 0 && (
+          <span
+            aria-hidden="true"
+            className="min-w-5 rounded-full bg-indigo-600 px-1.5 py-0.5 text-center text-xs font-semibold leading-none text-white"
+          >
+            {count}
+          </span>
+        )}
+      </span>
+    </NavLink>
+  );
+}
 
 /** Header (brand, nav, current customer, switch) + page. Wraps to two rows on narrow screens. */
 export function AppLayout() {
@@ -31,10 +56,7 @@ export function AppLayout() {
                 <NavLink to="/shop" className={navLink}>
                   Shop
                 </NavLink>
-                {/* T-802 adds the item-count badge to Cart */}
-                <NavLink to="/cart" className={navLink}>
-                  Cart
-                </NavLink>
+                <CartLink />
                 <NavLink to="/orders" className={navLink}>
                   My orders
                 </NavLink>

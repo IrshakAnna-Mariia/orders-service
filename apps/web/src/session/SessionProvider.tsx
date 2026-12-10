@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { CartProvider } from '../cart/CartProvider';
 import type { CustomerDto } from '@orders-service/shared';
 import { CART_KEY, readSession, writeSession } from './storage';
 
@@ -35,7 +36,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   const value = useMemo(() => ({ customer, identify, switchCustomer }), [customer, identify, switchCustomer]);
-  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+  return (
+    <SessionContext.Provider value={value}>
+      {customer ? (
+        // key: a different customer remounts the cart, so the previous customer's items can't survive in memory
+        <CartProvider key={customer.id} customerId={customer.id}>
+          {children}
+        </CartProvider>
+      ) : (
+        children
+      )}
+    </SessionContext.Provider>
+  );
 }
 
 export function useSession(): SessionValue {

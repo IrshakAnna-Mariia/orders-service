@@ -10,7 +10,7 @@ export default async function setup() {
     await migrate(db, () => undefined);
   } catch (error) {
     throw new Error(
-      `Test database not reachable at ${url}. Start it with "docker compose up -d". Cause: ${String(error)}`,
+      `Test database not reachable at ${url}. Start it with "docker compose up -d". If Postgres is published on another port (POSTGRES_PORT), set DATABASE_URL in .env or TEST_DATABASE_URL. Cause: ${String(error)}`,
     );
   } finally {
     await db.end();

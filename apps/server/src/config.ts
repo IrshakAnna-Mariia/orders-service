@@ -9,10 +9,12 @@ const schema = z.object({
     .url()
     .default('postgres://orders-service:orders-service@localhost:5432/orders-service'),
   API_PORT: z.coerce.number().int().positive().default(3000),
-  /** Interval of the example worker job. Real jobs (expiration sweeper, outbox relay) come with their tickets. */
   /** Unpaid orders expire this long after creation (brief §7.2: 10 minutes). Lower it for demos, e.g. 30. */
   PAYMENT_TTL_SECONDS: z.coerce.number().int().min(1).max(86_400).default(600),
-  WORKER_HEARTBEAT_INTERVAL_MS: z.coerce.number().int().positive().default(10_000),
+  /** Expiration sweeper (T-501): how often it runs, i.e. the maximum lag after a deadline (A-21 hides it in the API). */
+  EXPIRATION_SWEEP_INTERVAL_MS: z.coerce.number().int().positive().default(5_000),
+  /** Orders expired per transaction; one sweep runs batches until it has caught up. */
+  EXPIRATION_BATCH_SIZE: z.coerce.number().int().min(1).max(10_000).default(100),
   SMTP_HOST: z.string().default('localhost'),
   SMTP_PORT: z.coerce.number().int().positive().default(1025),
 });

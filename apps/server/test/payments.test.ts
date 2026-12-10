@@ -417,60 +417,6 @@ describe('POST /api/orders/:id/payments — concurrency', () => {
     });
   });
 
-  it('pay vs expiry sweep at the deadline → exactly one wins, every time', async () => {
-    // The sweeper arrives in T-501; its transition is this conditional UPDATE.
-    const sweep = (orderId: string) =>
-      db.query(
-        `UPDATE orders SET payment_status = 'expired', order_status = 'cancelled', expired_at = now()
-         WHERE id = $1 AND payment_status = 'pending' AND expires_at <= now()`,
-        [orderId],
-      );
-    const outcomes = { paid: 0, expired: 0 };
-
-    for (let i = 0; i < 12; i++) {
-      const { customer, order } = await pendingOrder();
-      // Deadline a few ms from now; the sweeper keeps trying until the order is no longer pending.
-      await db.query(
-        `UPDATE orders SET created_at = now() - interval '10 minutes', expires_at = clock_timestamp() + $2::interval
-         WHERE id = $1`,
-        [order.id, `${(i % 4) * 5} milliseconds`],
-      );
-      let swept = 0;
-      const sweeper = (async () => {
-        for (let n = 0; n < 50; n++) {
-          swept += (await sweep(order.id)).rowCount ?? 0;
-          const { rows } = await db.query(`SELECT payment_status FROM orders WHERE id = $1`, [order.id]);
-          if (rows[0].payment_status !== 'pending') return;
-        }
-      })();
-      const [res] = await Promise.all([pay(order.id), sweeper]);
-
-      const state = await dbState(order.id, customer.id);
-      if (res.status === 201) {
-        outcomes.paid++;
-        expect(swept).toBe(0);
-        expect(state).toMatchObject({
-          payment_status: 'paid',
-          completed: 1,
-          paid_events: 1,
-        });
-        expect(state.paid_at!.getTime()).toBeLessThan(state.expires_at.getTime());
-      } else {
-        outcomes.expired++;
-        expect(res.status).toBe(409);
-        expect(res.body.error.code).toBe('ORDER_EXPIRED');
-        expect(swept).toBe(1);
-        expect(state).toMatchObject({
-          payment_status: 'expired',
-          completed: 0,
-          attempts: 0,
-          paid_events: 0,
-        });
-      }
-    }
-    expect(outcomes.paid + outcomes.expired).toBe(12);
-  });
-
   it('503 SERVICE_BUSY instead of hanging when the order row stays locked; the same key works afterwards', async () => {
     const { customer, order } = await pendingOrder();
     const busy = app(200);

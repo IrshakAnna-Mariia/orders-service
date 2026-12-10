@@ -20,6 +20,11 @@ npm run dev                # API :3000 + worker + web :5173
 
 Open http://localhost:5173 — the page shows API/DB status. API health: http://localhost:3000/api/health.
 
+**Demo: fast payment expiry.** Unpaid orders expire 10 minutes after creation (brief §7.2). To watch it happen in seconds, set
+`PAYMENT_TTL_SECONDS=30` in `.env` before `npm run dev`: the worker's expiration sweeper (every `EXPIRATION_SWEEP_INTERVAL_MS`,
+default 5 s) then marks an unpaid order `expired` within ~35 s, releases its stock and coupon, and bumps the customer's
+abandoned count, with the browser closed. The API already shows it as expired from the deadline itself.
+
 ## Scripts (root)
 | Script | |
 |---|---|

@@ -77,6 +77,10 @@ export interface NotificationDto {
   type: string;
   status: 'pending' | 'processing' | 'done' | 'dead';
   attempts: number;
+  /** ISO 8601, DB clock: when the event was written (same transaction as the change that caused it). */
+  createdAt: string;
+  /** ISO 8601, DB clock: when it was delivered (done) or given up on (dead); null while pending/processing. */
+  processedAt: string | null;
 }
 
 /**
@@ -177,4 +181,43 @@ export interface OrderDto {
   notifications: NotificationDto[];
   /** Oldest first: failed (declined) refunds stay listed, a new request is allowed after one. */
   refunds: RefundDto[];
+  /** ISO 8601, DB clock at read time: lets the UI count down to `expiresAt` without trusting the browser clock. */
+  serverTime: string;
+}
+
+/** Opaque keyset cursor for the orders list ("<created_at µs>_<id>"). */
+export const orderCursorSchema = z.string().regex(/^\d{1,19}_[0-9a-f-]{36}$/, 'Invalid cursor');
+
+export const ORDER_LIST_DEFAULT_LIMIT = 20;
+export const ORDER_LIST_MAX_LIMIT = 50;
+
+/**
+ * POST /api/orders/search — the customer's orders, newest first (A-14). POST, not GET ?email=, so the email stays
+ * out of URLs and access logs (A-20), like customer lookup.
+ */
+export const orderSearchRequestSchema = z.object({
+  email: customerLookupSchema.shape.email,
+  cursor: orderCursorSchema.optional(),
+  limit: z.number().int().min(1).max(ORDER_LIST_MAX_LIMIT).default(ORDER_LIST_DEFAULT_LIMIT),
+});
+export type OrderSearchRequest = z.input<typeof orderSearchRequestSchema>;
+
+export interface OrderSummaryDto {
+  id: string;
+  /** ISO 8601, DB clock */
+  createdAt: string;
+  /** ISO 8601, DB clock */
+  expiresAt: string;
+  /** Total quantity across lines. */
+  itemsCount: number;
+  currency: Currency;
+  totalMinor: Minor;
+  effectivePaymentStatus: PaymentStatus;
+  effectiveOrderStatus: OrderStatus;
+}
+
+export interface OrderListDto {
+  items: OrderSummaryDto[];
+  /** Pass back as `cursor` for the next page; null on the last page. */
+  nextCursor: string | null;
 }

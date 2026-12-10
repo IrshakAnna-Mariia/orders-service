@@ -3,6 +3,7 @@ import {
   createOrderRequestSchema,
   idempotencyKeySchema,
   orderIdSchema,
+  orderSearchRequestSchema,
   payOrderRequestSchema,
   refundOrderRequestSchema,
   quoteRequestSchema,
@@ -10,7 +11,8 @@ import {
 import type { Db } from '../db/pool';
 import type { Logger } from '../lib/logger';
 import { AppError } from '../lib/errors';
-import { findOrderDto, orderNotFound } from '../services/orderReadModel';
+import { findCustomerIdByEmail } from '../services/customerService';
+import { findOrderDto, listCustomerOrders, orderNotFound } from '../services/orderReadModel';
 import { createOrder, quoteOrder } from '../services/orderService';
 import type { PaymentGateway } from '../services/paymentGateway';
 import { payOrder } from '../services/paymentService';
@@ -37,6 +39,15 @@ export function ordersRouter({
   router.post('/quote', async (req, res) => {
     const request = quoteRequestSchema.parse(req.body);
     res.json(await quoteOrder(db, request));
+  });
+
+  // T-804: the customer's orders, newest first. POST keeps the email out of URLs and logs (A-20); never logged.
+  router.post('/search', async (req, res) => {
+    const { email, cursor, limit } = orderSearchRequestSchema.parse(req.body);
+    const customerId = await findCustomerIdByEmail(db, email);
+    if (!customerId)
+      throw new AppError('CUSTOMER_NOT_FOUND', 404, "We couldn't find a customer with this email");
+    res.json(await listCustomerOrders(db, customerId, { cursor, limit }));
   });
 
   // T-302: place an order. Optional Idempotency-Key: 201 when created, 200 when replayed.

@@ -13,5 +13,6 @@ Mirrors `.cursor/rules/frontend.mdc`. Keep the two in sync.
 - Map API error codes to human messages in one place (`src/api/errors.ts`).
 - Import request/response types and zod schemas from `@orders-service/shared`; never duplicate API types in the web app.
 - Money arrives as integer minor units; format only for display via `Intl.NumberFormat`. See skill `money-and-pricing`.
+- Styling: Tailwind CSS v4 utility classes (`@tailwindcss/vite`, `@import 'tailwindcss'` in `src/styles.css`); no other CSS files or CSS-in-JS. Mobile-first: base classes for 375px, `sm:`/`lg:` for larger screens.
 - Responsive: test at 375px and 1280px. Tables collapse to cards on mobile.
 - Every screen handles loading, empty and error states.

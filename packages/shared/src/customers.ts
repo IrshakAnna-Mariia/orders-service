@@ -35,3 +35,11 @@ export interface CustomerDto {
   vatRateBps: number;
   coupons: CouponDto[];
 }
+
+/** GET /api/demo/customers (dev only): quick-pick list on the identify screen, so reviewers needn't open seed files. */
+export interface DemoCustomerDto {
+  name: string;
+  email: string;
+  deliveryCountry: DeliveryCountry;
+  orderCurrency: Currency;
+}

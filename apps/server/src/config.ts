@@ -25,6 +25,9 @@ const schema = z.object({
   /** Demo: share of email sends that fail with a temporary error (0..1), to show retries and dead-lettering. */
   EMAIL_FAILURE_RATE: z.coerce.number().min(0).max(1).default(0),
   EMAIL_FROM: z.string().default('Orders <orders@example.com>'),
+  /** Simulated refund provider (T-701): share of refunds declined (0..1), and a delay to make 'refund_pending' visible. */
+  REFUND_DECLINE_RATE: z.coerce.number().min(0).max(1).default(0),
+  REFUND_DELAY_MS: z.coerce.number().int().min(0).max(60_000).default(0),
   SMTP_HOST: z.string().default('localhost'),
   SMTP_PORT: z.coerce.number().int().positive().default(1025),
 });

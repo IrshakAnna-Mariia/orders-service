@@ -4,13 +4,14 @@ import { createPool } from './db/pool';
 import { FlakyMailer, NodemailerMailer, type Mailer } from './email/mailer';
 import { runExpirationSweepOnce } from './jobs/expiration';
 import { processOutboxBatchOnce } from './jobs/outbox';
-import { createOutboxHandlers } from './jobs/outboxHandlers';
+import { createDeadLetterHooks, createOutboxHandlers } from './jobs/outboxHandlers';
+import { SimulatedRefundGateway } from './services/refundGateway';
 import { createLogger, type Logger } from './lib/logger';
 
 /**
  * Background worker — a separate process from the API (different workload, scaled independently).
  * Jobs are registered below; each job is a "run once" function wrapped in a loop, so tests can call
- * the single iteration directly. Jobs: expiration sweeper (T-501), outbox relay (T-601). Planned: refunds (T-701).
+ * the single iteration directly. Jobs: expiration sweeper (T-501), outbox relay (T-601) incl. refund processing (T-701).
  */
 const config = loadConfig();
 const logger = createLogger(config.LOG_LEVEL, 'worker');
@@ -19,7 +20,12 @@ const controller = new AbortController();
 const smtp = new NodemailerMailer({ host: config.SMTP_HOST, port: config.SMTP_PORT }, config.EMAIL_FROM);
 const mailer: Mailer =
   config.EMAIL_FAILURE_RATE > 0 ? new FlakyMailer(smtp, config.EMAIL_FAILURE_RATE) : smtp;
-const outboxHandlers = createOutboxHandlers({ db, mailer });
+const refundGateway = new SimulatedRefundGateway({
+  declineRate: config.REFUND_DECLINE_RATE,
+  delayMs: config.REFUND_DELAY_MS,
+});
+const outboxHandlers = createOutboxHandlers({ db, mailer, refundGateway, logger });
+const deadLetterHooks = createDeadLetterHooks({ db, logger });
 
 /** Runs `job` every `intervalMs` until shutdown. A failing iteration is logged and never kills the loop. */
 async function loop(name: string, intervalMs: number, job: () => Promise<void>, log: Logger) {
@@ -51,6 +57,7 @@ const jobs = [
     async () => {
       await processOutboxBatchOnce(db, {
         handlers: outboxHandlers,
+        deadLetterHooks,
         batchSize: config.OUTBOX_BATCH_SIZE,
         leaseMs: config.OUTBOX_LEASE_MS,
         maxAttempts: config.OUTBOX_MAX_ATTEMPTS,

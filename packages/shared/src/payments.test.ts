@@ -85,3 +85,11 @@ describe('availableActions', () => {
     expect(availableActions(status)).toEqual(actions);
   });
 });
+
+describe('refundOrderRequestSchema', () => {
+  it('accepts an empty body and rejects any field (full refunds only)', async () => {
+    const { refundOrderRequestSchema } = await import('./refunds');
+    expect(refundOrderRequestSchema.safeParse({}).success).toBe(true);
+    expect(refundOrderRequestSchema.safeParse({ amountMinor: 100 }).success).toBe(false);
+  });
+});

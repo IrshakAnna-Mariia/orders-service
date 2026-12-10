@@ -11,6 +11,8 @@ import {
   type PaymentAttemptOutcome,
   type PaymentFailureReason,
   type PaymentStatus,
+  type RefundDto,
+  type RefundStatus,
 } from '@orders-service/shared';
 import type { Queryable } from '../db/pool';
 import { AppError } from '../lib/errors';
@@ -37,6 +39,7 @@ interface OrderRow {
   created_at: Date;
   expires_at: Date;
   paid_at: Date | null;
+  refunded_at: Date | null;
   /** expires_at <= now(), by the DB clock (same clock as the payment guard and the sweeper). */
   lapsed: boolean;
 }
@@ -60,6 +63,30 @@ export interface PaymentAttemptRow {
   failure_reason: PaymentFailureReason | null;
   amount_minor: number;
   created_at: Date;
+}
+
+export interface RefundRow {
+  id: string;
+  order_id: string;
+  status: RefundStatus;
+  amount_minor: number;
+  failure_reason: string | null;
+  requested_at: Date;
+  processed_at: Date | null;
+}
+
+export const REFUND_COLUMNS =
+  'id, order_id, status, amount_minor, failure_reason, requested_at, processed_at';
+
+export function toRefundDto(r: RefundRow): RefundDto {
+  return {
+    id: r.id,
+    status: r.status,
+    amountMinor: r.amount_minor,
+    failureReason: r.failure_reason,
+    requestedAt: r.requested_at.toISOString(),
+    processedAt: r.processed_at?.toISOString() ?? null,
+  };
 }
 
 export const PAYMENT_ATTEMPT_COLUMNS = 'id, outcome, failure_reason, amount_minor, created_at';
@@ -93,6 +120,10 @@ export async function findOrderDto(q: Queryable, orderId: string): Promise<Order
   );
   const notifications = await q.query<NotificationDto>(
     `SELECT type, status, attempts FROM outbox_events WHERE order_id = $1 ORDER BY created_at, id`,
+    [orderId],
+  );
+  const refunds = await q.query<RefundRow>(
+    `SELECT ${REFUND_COLUMNS} FROM refunds WHERE order_id = $1 ORDER BY requested_at, id`,
     [orderId],
   );
   const effective = effectiveStatus(o.payment_status, o.order_status, o.lapsed);
@@ -132,11 +163,13 @@ export async function findOrderDto(q: Queryable, orderId: string): Promise<Order
     createdAt: o.created_at.toISOString(),
     expiresAt: o.expires_at.toISOString(),
     paidAt: o.paid_at?.toISOString() ?? null,
+    refundedAt: o.refunded_at?.toISOString() ?? null,
     effectivePaymentStatus: effective.paymentStatus,
     effectiveOrderStatus: effective.orderStatus,
     availableActions: availableActions(effective.paymentStatus),
     paymentAttempts: attempts.rows.map(toAttemptDto),
     notifications: notifications.rows,
+    refunds: refunds.rows.map(toRefundDto),
   };
 }
 

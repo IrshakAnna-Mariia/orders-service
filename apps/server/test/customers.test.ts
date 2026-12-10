@@ -211,3 +211,22 @@ describe('privacy', () => {
     expect(log).not.toContain('unknown-person@example.com');
   });
 });
+
+describe('GET /api/demo/customers (dev helper)', () => {
+  it('lists seed customers (name, email, country, currency) when demo routes are enabled', async () => {
+    const demo = supertest(createApp({ db, logger: pino({ level: 'silent' }), demoRoutes: true }));
+    const res = await demo.get('/api/demo/customers');
+    expect(res.status).toBe(200);
+    expect(res.body.length).toBeGreaterThan(0);
+    expect(res.body.length).toBeLessThanOrEqual(20);
+    for (const c of res.body) {
+      expect(Object.keys(c).sort()).toEqual(['deliveryCountry', 'email', 'name', 'orderCurrency']);
+    }
+  });
+
+  it('does not exist unless enabled (production): 404', async () => {
+    const res = await api.get('/api/demo/customers');
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('NOT_FOUND');
+  });
+});

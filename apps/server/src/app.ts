@@ -5,6 +5,7 @@ import type { Db } from './db/pool';
 import type { Logger } from './lib/logger';
 import { AppError } from './lib/errors';
 import { customersRouter } from './routes/customers';
+import { demoRouter } from './routes/demo';
 import { ordersRouter } from './routes/orders';
 import { productsRouter } from './routes/products';
 import { SimulatedGateway, type PaymentGateway } from './services/paymentGateway';
@@ -16,6 +17,8 @@ export interface AppDeps {
   paymentTtlSeconds?: number;
   /** Max lock wait in order creation before 503 SERVICE_BUSY (default 5000 ms; lowered in tests). */
   lockTimeoutMs?: number;
+  /** Mount /api/demo/* helpers (quick-pick demo customers). api.ts enables it only when NODE_ENV !== 'production'. */
+  demoRoutes?: boolean;
   /** Payment provider; the simulation by default (brief §7.2). */
   paymentGateway?: PaymentGateway;
 }
@@ -27,6 +30,7 @@ export function createApp({
   paymentTtlSeconds = 600,
   lockTimeoutMs,
   paymentGateway = new SimulatedGateway(),
+  demoRoutes = false,
 }: AppDeps) {
   const app = express();
   app.disable('x-powered-by');
@@ -52,6 +56,7 @@ export function createApp({
 
   api.use('/products', productsRouter({ db }));
   api.use('/customers', customersRouter({ db }));
+  if (demoRoutes) api.use('/demo', demoRouter({ db }));
   api.use('/orders', ordersRouter({ db, logger, paymentTtlSeconds, lockTimeoutMs, paymentGateway }));
   // Further feature routers are mounted here per ticket, e.g. api.use('/orders', ordersRouter(deps))
 

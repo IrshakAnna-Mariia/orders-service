@@ -8,5 +8,6 @@ alwaysApply: false
 - Server is the source of truth for prices: cart shows server quote (POST /orders/quote), never computes totals client-side.
 - Mutations: disable buttons while pending; send Idempotency-Key (crypto.randomUUID()) generated once per user action.
 - Map API error codes to human messages in one place (`src/api/errors.ts`).
+- Styling: Tailwind CSS v4 utility classes (`@tailwindcss/vite`, `@import 'tailwindcss'` in `src/styles.css`); no other CSS files or CSS-in-JS. Mobile-first: base classes for 375px, `sm:`/`lg:` for larger screens.
 - Responsive: test at 375px and 1280px. Tables collapse to cards on mobile.
 - Every screen handles loading, empty and error states.

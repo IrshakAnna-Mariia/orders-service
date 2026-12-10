@@ -15,6 +15,16 @@ const schema = z.object({
   EXPIRATION_SWEEP_INTERVAL_MS: z.coerce.number().int().positive().default(5_000),
   /** Orders expired per transaction; one sweep runs batches until it has caught up. */
   EXPIRATION_BATCH_SIZE: z.coerce.number().int().min(1).max(10_000).default(100),
+  /** Outbox relay (T-601): poll interval, claim size, lease, retries with exponential backoff + jitter. */
+  OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(1_000),
+  OUTBOX_BATCH_SIZE: z.coerce.number().int().min(1).max(1_000).default(10),
+  OUTBOX_LEASE_MS: z.coerce.number().int().positive().default(30_000),
+  OUTBOX_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(100).default(5),
+  OUTBOX_BACKOFF_BASE_MS: z.coerce.number().int().positive().default(2_000),
+  OUTBOX_BACKOFF_MAX_MS: z.coerce.number().int().positive().default(300_000),
+  /** Demo: share of email sends that fail with a temporary error (0..1), to show retries and dead-lettering. */
+  EMAIL_FAILURE_RATE: z.coerce.number().min(0).max(1).default(0),
+  EMAIL_FROM: z.string().default('Orders <orders@example.com>'),
   SMTP_HOST: z.string().default('localhost'),
   SMTP_PORT: z.coerce.number().int().positive().default(1025),
 });

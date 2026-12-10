@@ -4,6 +4,7 @@ import {
   type Category,
   type Currency,
   type DeliveryCountry,
+  type NotificationDto,
   type OrderDto,
   type OrderStatus,
   type PaymentAttemptDto,
@@ -90,6 +91,10 @@ export async function findOrderDto(q: Queryable, orderId: string): Promise<Order
     `SELECT ${PAYMENT_ATTEMPT_COLUMNS} FROM payment_attempts WHERE order_id = $1 ORDER BY created_at, id`,
     [orderId],
   );
+  const notifications = await q.query<NotificationDto>(
+    `SELECT type, status, attempts FROM outbox_events WHERE order_id = $1 ORDER BY created_at, id`,
+    [orderId],
+  );
   const effective = effectiveStatus(o.payment_status, o.order_status, o.lapsed);
 
   return {
@@ -131,6 +136,7 @@ export async function findOrderDto(q: Queryable, orderId: string): Promise<Order
     effectiveOrderStatus: effective.orderStatus,
     availableActions: availableActions(effective.paymentStatus),
     paymentAttempts: attempts.rows.map(toAttemptDto),
+    notifications: notifications.rows,
   };
 }
 

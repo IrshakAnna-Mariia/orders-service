@@ -8,9 +8,34 @@ const MESSAGES: Record<string, string> = {
   SERVICE_BUSY: 'We are busy right now, please try again in a moment',
   NOT_FOUND: 'This page or resource does not exist',
   INTERNAL_ERROR: 'Something went wrong on our side. Please try again.',
+  // T-803 checkout
+  COUPON_NOT_FOUND: "We don't recognise this coupon code",
+  COUPON_EXPIRED: 'This coupon has expired',
+  COUPON_INVALID: "This coupon can't be used",
+  COUPON_ALREADY_USED: 'This coupon has already been used (or is held by an order awaiting payment)',
+  COUPON_NOT_APPLICABLE: "This coupon doesn't apply to any product in your cart",
+  PRICE_CHANGED: 'Prices have changed since you reviewed your order. Please check the new total.',
+  INSUFFICIENT_STOCK:
+    "Some products aren't available in the quantity you chose. Please lower the highlighted lines.",
+  PRODUCT_NOT_FOUND: 'Some products in your cart no longer exist. Please remove the highlighted lines.',
+  PRODUCT_NOT_PRICED_IN_CURRENCY:
+    "Some products aren't sold in your currency. Please remove the highlighted lines.",
+  IDEMPOTENCY_KEY_REUSED: 'Your cart changed while the order was being placed. Please try again.',
 };
 
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return MESSAGES[error.code] ?? error.message ?? MESSAGES.INTERNAL_ERROR!;
   return MESSAGES.INTERNAL_ERROR!;
+}
+
+export const errorCode = (error: unknown): string | undefined =>
+  error instanceof ApiError ? error.code : undefined;
+
+export const isCouponError = (error: unknown) => errorCode(error)?.startsWith('COUPON_') ?? false;
+
+/** `details.productIds` of INSUFFICIENT_STOCK / PRODUCT_NOT_FOUND / PRODUCT_NOT_PRICED_IN_CURRENCY. */
+export function errorProductIds(error: unknown): string[] {
+  if (!(error instanceof ApiError)) return [];
+  const ids = (error.details as { productIds?: unknown } | undefined)?.productIds;
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
 }

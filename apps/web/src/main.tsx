@@ -12,8 +12,13 @@ import './styles.css';
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 5_000 } },
-  // Failed background reads surface as a toast; mutations show their errors inline where the user acted.
-  queryCache: new QueryCache({ onError: (error) => showToast(errorMessage(error)) }),
+  // Failed background reads surface as a toast; mutations show their errors inline where the user acted, and so do
+  // queries marked `meta.inlineErrors` (e.g. the checkout quote, whose coupon/stock errors belong next to the cart).
+  queryCache: new QueryCache({
+    onError: (error, query) => {
+      if (!query.meta?.inlineErrors) showToast(errorMessage(error));
+    },
+  }),
 });
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

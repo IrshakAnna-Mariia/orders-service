@@ -71,6 +71,13 @@ export type OrderStatus = (typeof ORDER_STATUSES)[number];
 /** What the customer can do with an order right now; the UI renders buttons from this list only. */
 export type OrderAction = 'pay' | 'refund';
 
+/** Outbox delivery state of a notification about this order (e.g. the confirmation email). */
+export interface NotificationDto {
+  type: string;
+  status: 'pending' | 'processing' | 'done' | 'dead';
+  attempts: number;
+}
+
 /**
  * Status as the customer should see it: a pending order past its deadline is already expired, even if the
  * sweeper hasn't materialised that yet (payment is rejected by the same `expires_at > now()` guard).
@@ -163,4 +170,6 @@ export interface OrderDto {
   availableActions: OrderAction[];
   /** Oldest first. */
   paymentAttempts: PaymentAttemptDto[];
+  /** Oldest first; e.g. order.paid → confirmation email (T-601). */
+  notifications: NotificationDto[];
 }

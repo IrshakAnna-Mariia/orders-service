@@ -47,7 +47,7 @@ export function AppLayout() {
       <header className="border-b border-gray-200 bg-white">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
           <NavLink to={customer ? '/shop' : '/'} className="text-lg font-bold text-indigo-600">
-            orders-service Shop
+            Orders-Service Shop
           </NavLink>
 
           {customer && (

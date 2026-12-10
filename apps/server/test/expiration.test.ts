@@ -195,6 +195,112 @@ describe('runExpirationSweepOnce', () => {
   });
 });
 
+/** Orders that still hold the coupon (the rows orders_coupon_live_uq covers). */
+async function liveOrdersWithCoupon(couponId: string): Promise<string[]> {
+  const { rows } = await db.query<{ id: string }>(
+    `SELECT id FROM orders WHERE coupon_id = $1 AND payment_status <> 'expired'`,
+    [couponId],
+  );
+  return rows.map((r) => r.id);
+}
+
+describe('runExpirationSweepOnce — coupon released exactly once', () => {
+  it("after the coupon moved to a new order, more sweeps (serial and parallel) never free it or that order's stock", async () => {
+    const customer = await createCustomer(db);
+    const product = await createProduct(db, { inStock: 5 });
+    const coupon = await createCoupon(db, customer.id);
+
+    const first = await placeOrder(customer, [{ productId: product, quantity: 2 }], coupon.code);
+    await lapse(first.id);
+    expect((await runExpirationSweepOnce(db)).expiredOrderIds).toContain(first.id);
+    expect(await stockOf(db, product)).toBe(5);
+
+    // The released coupon is reserved again by a new, in-time order.
+    const second = await placeOrder(customer, [{ productId: product, quantity: 1 }], coupon.code);
+    expect(await stockOf(db, product)).toBe(4);
+
+    const runs = [
+      await runExpirationSweepOnce(db),
+      await runExpirationSweepOnce(db),
+      ...(await Promise.all([runExpirationSweepOnce(db), runExpirationSweepOnce(db)])),
+    ];
+    const touched = runs
+      .flatMap((r) => r.expiredOrderIds)
+      .filter((id) => id === first.id || id === second.id);
+    expect(touched).toEqual([]);
+
+    expect(await liveOrdersWithCoupon(coupon.id)).toEqual([second.id]);
+    expect((await statusOf(second.id)).payment_status).toBe('pending');
+    expect(await stockOf(db, product)).toBe(4);
+    expect(await countersOf(customer.id)).toEqual({ abandoned: 1, completed: 0 });
+
+    const third = await api.post('/api/orders').send({
+      email: customer.email,
+      items: [{ productId: product, quantity: 1 }],
+      couponCode: coupon.code,
+    });
+    expect(third.status).toBe(422);
+    expect(third.body.error.code).toBe('COUPON_ALREADY_USED');
+  });
+});
+
+describe('expiration sweep vs a new order reusing the coupon', () => {
+  it('10 rounds in parallel: never two live orders on one coupon; the new order gets 201 or 422, never a 500', async () => {
+    const outcomes = { created: 0, rejected: 0 };
+
+    for (let i = 0; i < 10; i++) {
+      const customer = await createCustomer(db);
+      const product = await createProduct(db, { inStock: 5 });
+      const coupon = await createCoupon(db, customer.id);
+      const lapsed = await placeOrder(customer, [{ productId: product, quantity: 1 }], coupon.code);
+      await lapse(lapsed.id);
+
+      // Stagger both sides by 0–8 ms (varies per round) so either may reach the coupon first.
+      const sweepDelay = (i % 5) * 2;
+      const orderDelay = ((i * 3) % 5) * 2;
+      const [sweep, next] = await Promise.all([
+        sleep(sweepDelay).then(() => runExpirationSweepOnce(db)),
+        sleep(orderDelay).then(() =>
+          api.post('/api/orders').send({
+            email: customer.email,
+            items: [{ productId: product, quantity: 1 }],
+            couponCode: coupon.code,
+          }),
+        ),
+      ]);
+      const nextTick = await runExpirationSweepOnce(db);
+
+      // The lapsed order is expired exactly once, whichever side won.
+      const expiredLapsed = [...sweep.expiredOrderIds, ...nextTick.expiredOrderIds].filter(
+        (id) => id === lapsed.id,
+      );
+      expect(expiredLapsed).toEqual([lapsed.id]);
+      expect(await countersOf(customer.id)).toEqual({ abandoned: 1, completed: 0 });
+
+      const live = await liveOrdersWithCoupon(coupon.id);
+      if (next.status === 201) {
+        outcomes.created++;
+        expect(live).toEqual([(next.body as OrderDto).id]);
+        expect(await stockOf(db, product)).toBe(4); // lapsed order's unit back, new order's unit reserved
+      } else {
+        outcomes.rejected++;
+        expect(next.status).toBe(422);
+        expect(next.body.error.code).toBe('COUPON_ALREADY_USED');
+        expect(live).toEqual([]);
+        expect(await stockOf(db, product)).toBe(5); // the rejected order reserved nothing
+        // The rejection was only "not yet": once the sweep committed, the same request succeeds.
+        const retry = await api.post('/api/orders').send({
+          email: customer.email,
+          items: [{ productId: product, quantity: 1 }],
+          couponCode: coupon.code,
+        });
+        expect(retry.status).toBe(201);
+      }
+    }
+    expect(outcomes.created + outcomes.rejected).toBe(10);
+  });
+});
+
 describe('payment vs expiration sweep at the deadline', () => {
   it('10 rounds, expires_at = now() + 5 ms, both in parallel: exactly one of paid/expired; stock consistent', async () => {
     const outcomes = { paid: 0, expired: 0 };

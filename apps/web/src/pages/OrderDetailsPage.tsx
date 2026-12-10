@@ -11,6 +11,7 @@ import { ApiError } from '../api/client';
 import { errorMessage } from '../api/errors';
 import { useOrder, usePayOrder, useRequestRefund } from '../api/orders';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { RefreshProblem } from '../components/RefreshProblem';
 import { Countdown, useRemainingMs } from '../components/Countdown';
 import { EmailStatusBadge, OrderStatusBadge, PaymentStatusBadge } from '../components/StatusBadge';
 import { formatBps, formatDateTime, formatTime, shortId } from '../lib/format';
@@ -40,7 +41,8 @@ export function OrderDetailsPage() {
       />
     );
   }
-  if (order.isError) {
+  // Full-page error only when there is nothing to show yet: a failed background poll keeps the last known order.
+  if (order.data === undefined) {
     const notFound = order.error instanceof ApiError && order.error.status === 404;
     return (
       <div role="alert" className="rounded-xl border border-gray-200 bg-white p-8 text-center">
@@ -68,7 +70,20 @@ export function OrderDetailsPage() {
     );
   }
   return (
-    <OrderDetails order={order.data} receivedAt={order.dataUpdatedAt} onLapsed={() => void order.refetch()} />
+    <>
+      {order.isError && (
+        <RefreshProblem
+          error={order.error}
+          retrying={order.isFetching}
+          onRetry={() => void order.refetch()}
+        />
+      )}
+      <OrderDetails
+        order={order.data}
+        receivedAt={order.dataUpdatedAt}
+        onLapsed={() => void order.refetch()}
+      />
+    </>
   );
 }
 
@@ -206,7 +221,7 @@ function PayActions({ orderId, total }: { orderId: string; total: string }) {
       </h2>
       <button
         type="button"
-        onClick={() => pay.mutate({ outcome: 'success' })}
+        onClick={() => pay.submit({ outcome: 'success' })}
         disabled={pay.isPending}
         className="w-full rounded-lg bg-green-600 px-4 py-3 text-sm font-medium text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
       >
@@ -231,7 +246,7 @@ function PayActions({ orderId, total }: { orderId: string; total: string }) {
         </select>
         <button
           type="button"
-          onClick={() => pay.mutate({ outcome: 'failure', failureReason: reason })}
+          onClick={() => pay.submit({ outcome: 'failure', failureReason: reason })}
           disabled={pay.isPending}
           className="rounded-lg border border-red-300 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
         >
@@ -283,7 +298,7 @@ function RefundAction({ orderId, total }: { orderId: string; total: string }) {
         confirmLabel={`Refund ${total}`}
         busy={refund.isPending}
         onCancel={() => setConfirming(false)}
-        onConfirm={() => refund.mutate(undefined, { onSettled: () => setConfirming(false) })}
+        onConfirm={() => refund.submit(undefined, { onSettled: () => setConfirming(false) })}
       >
         We&apos;ll refund the full amount of <strong>{total}</strong> (including VAT) to your original payment
         method. This can&apos;t be undone.

@@ -3,6 +3,7 @@ import { formatMoney } from '@orders-service/shared';
 import { errorMessage } from '../api/errors';
 import { useOrders } from '../api/orders';
 import { OrderStatusBadge, PaymentStatusBadge } from '../components/StatusBadge';
+import { RefreshProblem } from '../components/RefreshProblem';
 import { formatDateTime, shortId } from '../lib/format';
 import { useCustomer } from '../session/SessionProvider';
 
@@ -20,7 +21,8 @@ export function OrdersPage() {
       </div>
     );
   }
-  if (orders.isError) {
+  // Full-page error only without data: a failed background poll keeps the list on screen (with a notice below).
+  if (orders.data === undefined) {
     return (
       <div role="alert" className="rounded-xl border border-red-200 bg-white p-6 text-center">
         <p className="text-sm text-red-700">{errorMessage(orders.error)}</p>
@@ -56,6 +58,15 @@ export function OrdersPage() {
       <h1 id="orders-heading" className="text-2xl font-semibold">
         My orders
       </h1>
+      {orders.isError && (
+        <div className="mt-3">
+          <RefreshProblem
+            error={orders.error}
+            retrying={orders.isFetching}
+            onRetry={() => void orders.refetch()}
+          />
+        </div>
+      )}
 
       {/* Desktop: table */}
       <div className="mt-4 hidden overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm md:block">

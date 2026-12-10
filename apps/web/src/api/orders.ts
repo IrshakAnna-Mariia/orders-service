@@ -1,9 +1,12 @@
+import { useCallback, useRef } from 'react';
 import {
   keepPreviousData,
   useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
+  type MutateOptions,
+  type UseMutationResult,
 } from '@tanstack/react-query';
 import type {
   CreateOrderRequest,
@@ -121,10 +124,38 @@ function useStoreOrder() {
   };
 }
 
-/** One click = one attempt = one new Idempotency-Key (A-22); the button is disabled while pending. */
+/**
+ * Adds `submit`: like `mutate`, but ignores calls while one is in flight. `isPending` (which disables the buttons)
+ * only re-renders after TanStack's setTimeout(0) notify, so a fast double click can land before the button is
+ * disabled; with a new Idempotency-Key per click (A-22) that would be a second attempt. The ref closes that gap.
+ */
+function useSingleFlight<TData, TVariables>(mutation: UseMutationResult<TData, Error, TVariables>) {
+  const inFlight = useRef(false);
+  const { mutate } = mutation;
+  const submit = useCallback(
+    (variables: TVariables, options?: MutateOptions<TData, Error, TVariables>) => {
+      if (inFlight.current) return;
+      inFlight.current = true;
+      mutate(variables, {
+        ...options,
+        onSettled: (...args) => {
+          inFlight.current = false;
+          options?.onSettled?.(...args);
+        },
+      });
+    },
+    [mutate],
+  );
+  return { ...mutation, submit };
+}
+
+/**
+ * One click = one attempt = one new Idempotency-Key (A-22). Call `submit` (single flight across both pay buttons),
+ * not `mutate`; the buttons are also disabled while pending.
+ */
 export function usePayOrder(orderId: string) {
   const store = useStoreOrder();
-  return useMutation({
+  const mutation = useMutation({
     mutationFn: (body: PayOrderRequest) =>
       request<PayOrderResponseDto>(`/orders/${encodeURIComponent(orderId)}/payments`, {
         method: 'POST',
@@ -137,11 +168,13 @@ export function usePayOrder(orderId: string) {
       if (order) store(order);
     },
   });
+  return useSingleFlight(mutation);
 }
 
+/** Call `submit`, not `mutate`: a double click on "Refund" sends one request. */
 export function useRequestRefund(orderId: string) {
   const store = useStoreOrder();
-  return useMutation({
+  const mutation = useMutation({
     mutationFn: () =>
       request<RefundOrderResponseDto>(`/orders/${encodeURIComponent(orderId)}/refunds`, {
         method: 'POST',
@@ -154,4 +187,5 @@ export function useRequestRefund(orderId: string) {
       if (order) store(order);
     },
   });
+  return useSingleFlight(mutation);
 }

@@ -21,6 +21,15 @@ const MESSAGES: Record<string, string> = {
   PRODUCT_NOT_PRICED_IN_CURRENCY:
     "Some products aren't sold in your currency. Please remove the highlighted lines.",
   IDEMPOTENCY_KEY_REUSED: 'Your cart changed while the order was being placed. Please try again.',
+  // T-804 order actions (409s carry the current order; the page refreshes from it)
+  ORDER_NOT_FOUND: "We couldn't find this order",
+  ORDER_EXPIRED: 'The payment window for this order has closed, so it can no longer be paid.',
+  ORDER_ALREADY_PAID: 'This order has already been paid.',
+  INVALID_ORDER_STATE: "This order can't be paid in its current state.",
+  ORDER_NOT_PAID: 'Only a paid order can be refunded.',
+  ORDER_ALREADY_REFUNDED: 'This order has already been refunded.',
+  REFUND_IN_PROGRESS: 'A refund for this order is already being processed.',
+  IDEMPOTENCY_KEY_REQUIRED: 'Something went wrong sending your request. Please try again.',
 };
 
 export function errorMessage(error: unknown): string {

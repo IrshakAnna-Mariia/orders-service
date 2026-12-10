@@ -6,6 +6,7 @@ import {
   type DeliveryCountry,
   type NotificationDto,
   type OrderDto,
+  type OrderListDto,
   type OrderStatus,
   type PaymentAttemptDto,
   type PaymentAttemptOutcome,
@@ -42,6 +43,15 @@ interface OrderRow {
   refunded_at: Date | null;
   /** expires_at <= now(), by the DB clock (same clock as the payment guard and the sweeper). */
   lapsed: boolean;
+  server_time: Date;
+}
+
+interface NotificationRow {
+  type: string;
+  status: NotificationDto['status'];
+  attempts: number;
+  created_at: Date;
+  processed_at: Date | null;
 }
 
 interface OrderItemRow {
@@ -104,7 +114,7 @@ export function toAttemptDto(a: PaymentAttemptRow): PaymentAttemptDto {
 /** The order as stored plus effective status, actions and payment attempts; null if it doesn't exist. */
 export async function findOrderDto(q: Queryable, orderId: string): Promise<OrderDto | null> {
   const { rows } = await q.query<OrderRow>(
-    `SELECT *, expires_at <= now() AS lapsed FROM orders WHERE id = $1`,
+    `SELECT *, expires_at <= now() AS lapsed, now() AS server_time FROM orders WHERE id = $1`,
     [orderId],
   );
   const o = rows[0];
@@ -118,8 +128,9 @@ export async function findOrderDto(q: Queryable, orderId: string): Promise<Order
     `SELECT ${PAYMENT_ATTEMPT_COLUMNS} FROM payment_attempts WHERE order_id = $1 ORDER BY created_at, id`,
     [orderId],
   );
-  const notifications = await q.query<NotificationDto>(
-    `SELECT type, status, attempts FROM outbox_events WHERE order_id = $1 ORDER BY created_at, id`,
+  const notifications = await q.query<NotificationRow>(
+    `SELECT type, status, attempts, created_at, processed_at FROM outbox_events
+     WHERE order_id = $1 ORDER BY created_at, id`,
     [orderId],
   );
   const refunds = await q.query<RefundRow>(
@@ -168,8 +179,15 @@ export async function findOrderDto(q: Queryable, orderId: string): Promise<Order
     effectiveOrderStatus: effective.orderStatus,
     availableActions: availableActions(effective.paymentStatus),
     paymentAttempts: attempts.rows.map(toAttemptDto),
-    notifications: notifications.rows,
+    notifications: notifications.rows.map((n) => ({
+      type: n.type,
+      status: n.status,
+      attempts: n.attempts,
+      createdAt: n.created_at.toISOString(),
+      processedAt: n.processed_at?.toISOString() ?? null,
+    })),
     refunds: refunds.rows.map(toRefundDto),
+    serverTime: o.server_time.toISOString(),
   };
 }
 
@@ -180,4 +198,61 @@ export async function loadOrderDto(q: Queryable, orderId: string): Promise<Order
   const order = await findOrderDto(q, orderId);
   if (!order) throw orderNotFound();
   return order;
+}
+
+interface OrderSummaryRow {
+  id: string;
+  created_at: Date;
+  /** created_at in whole microseconds (exact; a JS Date would drop the µs and break the keyset). */
+  created_us: string;
+  expires_at: Date;
+  currency: Currency;
+  total_minor: number;
+  payment_status: PaymentStatus;
+  order_status: OrderStatus;
+  lapsed: boolean;
+  items_count: number;
+}
+
+/**
+ * The customer's orders, newest first, keyset-paginated on (created_at, id) — served by
+ * orders_customer_created_idx. Statuses are effective (deadline-aware, DB clock), as in the details.
+ */
+export async function listCustomerOrders(
+  q: Queryable,
+  customerId: string,
+  { cursor, limit }: { cursor?: string | undefined; limit: number },
+): Promise<OrderListDto> {
+  const [afterUs, afterId] = cursor ? cursor.split('_') : [null, null];
+  const { rows } = await q.query<OrderSummaryRow>(
+    `SELECT o.id, o.created_at, (extract(epoch FROM o.created_at) * 1000000)::bigint::text AS created_us,
+            o.expires_at, o.currency, o.total_minor, o.payment_status, o.order_status,
+            o.expires_at <= now() AS lapsed,
+            (SELECT coalesce(sum(i.quantity), 0)::int FROM order_items i WHERE i.order_id = o.id) AS items_count
+     FROM orders o
+     WHERE o.customer_id = $1
+       AND ($2::bigint IS NULL
+            OR (o.created_at, o.id) < (timestamptz 'epoch' + $2::bigint * interval '1 microsecond', $3::uuid))
+     ORDER BY o.created_at DESC, o.id DESC
+     LIMIT $4`,
+    [customerId, afterUs, afterId, limit + 1],
+  );
+  const page = rows.slice(0, limit);
+  const last = page[page.length - 1];
+  return {
+    items: page.map((o) => {
+      const effective = effectiveStatus(o.payment_status, o.order_status, o.lapsed);
+      return {
+        id: o.id,
+        createdAt: o.created_at.toISOString(),
+        expiresAt: o.expires_at.toISOString(),
+        itemsCount: o.items_count,
+        currency: o.currency,
+        totalMinor: o.total_minor,
+        effectivePaymentStatus: effective.paymentStatus,
+        effectiveOrderStatus: effective.orderStatus,
+      };
+    }),
+    nextCursor: rows.length > limit && last ? `${last.created_us}_${last.id}` : null,
+  };
 }

@@ -125,7 +125,15 @@ describe('outbox relay — delivery', () => {
     expect(email!.html).toContain('Desk Lamp');
 
     const details = (await api.get(`/api/orders/${order.id}`)).body as OrderDto;
-    expect(details.notifications).toEqual([{ type: 'order.paid', status: 'done', attempts: 1 }]);
+    expect(details.notifications).toEqual([
+      {
+        type: 'order.paid',
+        status: 'done',
+        attempts: 1,
+        createdAt: expect.any(String),
+        processedAt: expect.any(String),
+      },
+    ]);
   });
 
   it('a done event is never claimed or sent again', async () => {

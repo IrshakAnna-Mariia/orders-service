@@ -1,5 +1,21 @@
-import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
-import type { CreateOrderRequest, OrderDto, QuoteDto, QuoteRequest } from '@orders-service/shared';
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import type {
+  CreateOrderRequest,
+  OrderDto,
+  OrderListDto,
+  OrderSearchRequest,
+  PayOrderRequest,
+  PayOrderResponseDto,
+  QuoteDto,
+  QuoteRequest,
+  RefundOrderResponseDto,
+} from '@orders-service/shared';
 import { ApiError, request } from './client';
 
 export const ordersApi = {
@@ -35,5 +51,107 @@ export function useCreateOrder() {
   return useMutation({
     mutationFn: ({ body, idempotencyKey }: { body: CreateOrderRequest; idempotencyKey: string }) =>
       ordersApi.create(body, idempotencyKey),
+  });
+}
+
+// ---- T-804: orders list, details, payment and refund ----
+
+/** Something is still moving on the server: keep polling (payment window open, refund or email in flight). */
+export function isOrderInFlight(order: OrderDto): boolean {
+  return (
+    order.effectivePaymentStatus === 'pending' ||
+    order.effectivePaymentStatus === 'refund_pending' ||
+    order.notifications.some((n) => n.status === 'pending' || n.status === 'processing')
+  );
+}
+
+const POLL_MS = 3_000;
+
+/** The current order from a 409 (payments/refunds carry it in `details.order`), if any. */
+export function orderFromError(error: unknown): OrderDto | undefined {
+  return error instanceof ApiError ? (error.details as { order?: OrderDto } | undefined)?.order : undefined;
+}
+
+export const orderKeys = {
+  list: (email: string) => ['orders', email] as const,
+  detail: (id: string) => ['order', id] as const,
+};
+
+export function useOrders(email: string) {
+  return useInfiniteQuery({
+    queryKey: orderKeys.list(email),
+    queryFn: ({ pageParam }) =>
+      request<OrderListDto>('/orders/search', {
+        method: 'POST',
+        body: JSON.stringify({
+          email,
+          ...(pageParam ? { cursor: pageParam } : {}),
+        } satisfies OrderSearchRequest),
+      }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    refetchInterval: (query) =>
+      query.state.data?.pages.some((p) =>
+        p.items.some(
+          (o) => o.effectivePaymentStatus === 'pending' || o.effectivePaymentStatus === 'refund_pending',
+        ),
+      )
+        ? POLL_MS
+        : false,
+    meta: { inlineErrors: true },
+  });
+}
+
+export function useOrder(id: string) {
+  return useQuery({
+    queryKey: orderKeys.detail(id),
+    queryFn: () => request<OrderDto>(`/orders/${encodeURIComponent(id)}`),
+    refetchInterval: (query) => (query.state.data && isOrderInFlight(query.state.data) ? POLL_MS : false),
+    retry: retryTransient,
+    meta: { inlineErrors: true },
+  });
+}
+
+/** Put the server's latest order into the details cache and mark lists stale. */
+function useStoreOrder() {
+  const queryClient = useQueryClient();
+  return (order: OrderDto) => {
+    queryClient.setQueryData(orderKeys.detail(order.id), order);
+    void queryClient.invalidateQueries({ queryKey: ['orders'] });
+  };
+}
+
+/** One click = one attempt = one new Idempotency-Key (A-22); the button is disabled while pending. */
+export function usePayOrder(orderId: string) {
+  const store = useStoreOrder();
+  return useMutation({
+    mutationFn: (body: PayOrderRequest) =>
+      request<PayOrderResponseDto>(`/orders/${encodeURIComponent(orderId)}/payments`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+        idempotencyKey: crypto.randomUUID(),
+      }),
+    onSuccess: (res) => store(res.order),
+    onError: (error) => {
+      const order = orderFromError(error);
+      if (order) store(order);
+    },
+  });
+}
+
+export function useRequestRefund(orderId: string) {
+  const store = useStoreOrder();
+  return useMutation({
+    mutationFn: () =>
+      request<RefundOrderResponseDto>(`/orders/${encodeURIComponent(orderId)}/refunds`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+        idempotencyKey: crypto.randomUUID(),
+      }),
+    onSuccess: (res) => store(res.order),
+    onError: (error) => {
+      const order = orderFromError(error);
+      if (order) store(order);
+    },
   });
 }

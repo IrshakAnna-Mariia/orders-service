@@ -49,6 +49,14 @@ function toCouponDto(c: CouponRow): CouponDto {
   };
 }
 
+/** Customer id only (orders list); @param email already normalised by customerLookupSchema. */
+export async function findCustomerIdByEmail(db: Db, email: string): Promise<string | null> {
+  const { rows } = await db.query<{ id: string }>(`SELECT id FROM customers WHERE lower(email) = $1`, [
+    email,
+  ]);
+  return rows[0]?.id ?? null;
+}
+
 /** @param email already normalised (trimmed, lowercased) by customerLookupSchema. */
 export async function lookupCustomer(db: Db, email: string): Promise<CustomerDto | null> {
   // lower(email) is served by the unique index customers_email_lower_uq.

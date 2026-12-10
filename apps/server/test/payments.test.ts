@@ -316,7 +316,11 @@ describe('POST /api/orders/:id/payments — idempotency', () => {
     const replay = await pay(order.id, { outcome: 'success' }, key);
     expect(first.status).toBe(201);
     expect(replay.status).toBe(200);
-    expect(replay.body).toEqual(first.body);
+    // Same attempt and order; only order.serverTime (the DB clock at read time, T-804) moves on.
+    expect(replay.body).toEqual({
+      ...first.body,
+      order: { ...first.body.order, serverTime: expect.any(String) },
+    });
     // Nothing written by the replay: the whole state equals the one right after the first call.
     expect(await dbState(order.id, customer.id)).toEqual(afterFirst);
     expect(afterFirst).toMatchObject({ completed: 1, attempts: 1, successes: 1, outbox_total: 1 });

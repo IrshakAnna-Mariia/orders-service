@@ -17,13 +17,10 @@ import { useCart, type CartItem } from '../cart/CartProvider';
 import { AvailabilityBadge, maxQuantityFor } from '../components/AvailabilityBadge';
 import { QuantityStepper } from '../components/QuantityStepper';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { formatBps } from '../lib/format';
 import { useCustomer } from '../session/SessionProvider';
 
 const QUOTE_DEBOUNCE_MS = 300;
-
-/** Display only: basis points → "20%" / "12.5%". */
-const formatBps = (bps: number) =>
-  new Intl.NumberFormat('en-GB', { style: 'percent', maximumFractionDigits: 2 }).format(bps / 10_000);
 
 const sameItems = (a: CartItem[], b: CartItem[]) =>
   a.length === b.length &&

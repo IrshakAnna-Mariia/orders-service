@@ -620,7 +620,8 @@ describe('POST /api/orders — idempotency', () => {
     const second = await place(body, key);
     expect(first.status).toBe(201);
     expect(second.status).toBe(200);
-    expect(second.body).toEqual(first.body);
+    // Same order; only serverTime (the DB clock at read time, T-804) moves on.
+    expect(second.body).toEqual({ ...first.body, serverTime: expect.any(String) });
     expect(await orderCount(db, customer.id)).toBe(1);
     expect(await itemRowsFor(product)).toBe(1);
     expect(await stockOf(db, product)).toBe(9);
